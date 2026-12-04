@@ -3,13 +3,13 @@
 Rule: Complete one phase per focused chat, pass its verification gate, and `git commit` before starting the next phase.
 
 ## Phase 0: Workspace Setup & Context
-- [ ] Initialize Git repository and workspace folders
-- [ ] Add `GEMINI.md`, `.agents/rules/{game-math,telemetry,ui-stealth}.md`, and `docs/ROADMAP.md`
+- [x] Initialize Git repository and workspace folders
+- [x] Add `GEMINI.md`, `.agents/rules/{game-math,telemetry,ui-stealth}.md`, and `docs/ROADMAP.md`
 - **Verify:** Ask Antigravity to summarize the non-negotiable constraints from `GEMINI.md` and confirm it cites zero role leaks and the decoupled `RoomEngine`.
 
 ## Phase 1: Monorepo Skeleton & Shared Types
-- [ ] Scaffold npm workspaces: `packages/shared`, `apps/web` (Next.js + Tailwind), `apps/server` (Node.js + TS + Socket.IO)
-- [ ] Define `GamePhase` union, Socket.IO client/server event maps, and balance constants in `packages/shared`
+- [x] Scaffold npm workspaces: `packages/shared`, `apps/web` (Next.js + Tailwind), `apps/server` (Node.js + TS + Socket.IO)
+- [x] Define `GamePhase` union, Socket.IO client/server event maps, and balance constants in `packages/shared`
 - **Verify:** Both servers start via root `npm run dev`, `/host` and `/play` render placeholders, and `npm run typecheck` passes with zero errors.
 
 ## Phase 2: Lobby, QR Join & Reconnection Pipe
