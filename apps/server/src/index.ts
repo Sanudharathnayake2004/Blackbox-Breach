@@ -1,6 +1,9 @@
 import { randomInt, randomUUID } from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Server } from "socket.io";
 import {
   ROOM_CODE_ALPHABET,
@@ -9,12 +12,58 @@ import {
   type ClientToServerEvents,
   type ServerToClientEvents,
 } from "@blackbox/shared";
+import { BotSimulator } from "./engine/BotSimulator.js";
 import { RoomEngine } from "./engine/RoomEngine.js";
+
+function loadLocalEnvFiles(): void {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const serverRoot = path.resolve(currentDir, "..");
+  const repoRoot = path.resolve(currentDir, "../../..");
+  const candidates = [
+    path.join(serverRoot, ".env.local"),
+    path.join(repoRoot, ".env.local"),
+    path.join(serverRoot, ".env"),
+    path.join(repoRoot, ".env"),
+  ];
+
+  for (const filePath of candidates) {
+    if (!fs.existsSync(filePath)) continue;
+    const raw = fs.readFileSync(filePath, "utf8");
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIndex = trimmed.indexOf("=");
+      if (eqIndex <= 0) continue;
+      const key = trimmed.slice(0, eqIndex).trim();
+      let value = trimmed.slice(eqIndex + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      if (process.env[key] === undefined) {
+        process.env[key] = value;
+      }
+    }
+  }
+}
+
+loadLocalEnvFiles();
 
 const PORT = Number(process.env.PORT ?? 4000);
 const HOST = "0.0.0.0";
 const IDLE_ROOM_TTL_MS = 2 * 60 * 60 * 1000;
 const IDLE_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+
+function isDevBotsEnabled(): boolean {
+  return process.env.ENABLE_DEV_BOTS === "true";
+}
+
+interface RoomInstance {
+  engine: RoomEngine;
+  botSimulator: BotSimulator;
+}
 
 interface SocketSession {
   roomCode: string;
@@ -22,7 +71,7 @@ interface SocketSession {
   isHost?: boolean;
 }
 
-const rooms = new Map<string, RoomEngine>();
+const rooms = new Map<string, RoomInstance>();
 const socketSessions = new Map<string, SocketSession>();
 /** Tracks the latest active socket ID per `${roomCode}:${playerId}` to avoid refresh disconnect races. */
 const activePlayerSockets = new Map<string, string>();
@@ -109,6 +158,7 @@ const httpServer = http.createServer((req, res) => {
       JSON.stringify({
         ok: true,
         lanIp: detectLanIp(),
+        devBotsEnabled: isDevBotsEnabled(),
       })
     );
     return;
@@ -135,12 +185,71 @@ function detachSocketFromPreviousRoom(socketId: string): void {
     const key = playerSocketKey(previous.roomCode, previous.playerId);
     if (activePlayerSockets.get(key) === socketId) {
       activePlayerSockets.delete(key);
-      const engine = rooms.get(previous.roomCode);
-      if (engine && engine.setPlayerConnected(previous.playerId, false)) {
-        io.to(previous.roomCode).emit("PUBLIC_STATE", engine.getPublicState());
+      const room = rooms.get(previous.roomCode);
+      if (room && room.engine.setPlayerConnected(previous.playerId, false)) {
+        io.to(previous.roomCode).emit(
+          "PUBLIC_STATE",
+          room.engine.getPublicState()
+        );
       }
     }
   }
+}
+
+function getHostRoomForSocket(
+  socketId: string,
+  requestedRoomCode?: string
+): { room: RoomInstance; roomCode: string } | { error: { code: "NOT_HOST" | "ROOM_NOT_FOUND"; message: string } } {
+  const session = socketSessions.get(socketId);
+  const roomCode = requestedRoomCode
+    ? normalizeRoomCode(requestedRoomCode)
+    : session?.roomCode;
+
+  if (!roomCode) {
+    return {
+      error: {
+        code: "NOT_HOST",
+        message: "Only the room host can perform this action.",
+      },
+    };
+  }
+
+  const room = rooms.get(roomCode);
+  if (!room) {
+    return {
+      error: {
+        code: "ROOM_NOT_FOUND",
+        message: `Room "${roomCode}" was not found.`,
+      },
+    };
+  }
+
+  if (!session || !session.isHost || session.roomCode !== roomCode) {
+    return {
+      error: {
+        code: "NOT_HOST",
+        message: "Only the room host can perform this action.",
+      },
+    };
+  }
+
+  return { room, roomCode };
+}
+
+function getPlayerSessionForSocket(
+  socketId: string
+): { room: RoomInstance; playerId: string } | null {
+  const session = socketSessions.get(socketId);
+  if (!session || !session.playerId) {
+    return null;
+  }
+
+  const room = rooms.get(session.roomCode);
+  if (!room) {
+    return null;
+  }
+
+  return { room, playerId: session.playerId };
 }
 
 io.on("connection", (socket) => {
@@ -162,8 +271,36 @@ io.on("connection", (socket) => {
 
     const roomCode = generateRoomCode();
     const hostToken = randomUUID();
-    const engine = new RoomEngine(roomCode, hostToken);
-    rooms.set(roomCode, engine);
+    let botSimulatorRef: BotSimulator | null = null;
+
+    const engine = new RoomEngine(roomCode, hostToken, {
+      onPublicState: (state) => {
+        io.to(roomCode).emit("PUBLIC_STATE", state);
+        botSimulatorRef?.onPublicState(state);
+      },
+      onPrivateRole: (playerId, payload) => {
+        // Strictly private per-socket delivery — NEVER broadcast to room or Host TV.
+        const targetSocketId = activePlayerSockets.get(
+          playerSocketKey(roomCode, playerId)
+        );
+        if (targetSocketId) {
+          io.to(targetSocketId).emit("PRIVATE_ROLE", payload);
+        }
+      },
+      onPersonalState: (playerId, payload) => {
+        // Strictly private per-socket delivery — NEVER broadcast to room or Host TV.
+        const targetSocketId = activePlayerSockets.get(
+          playerSocketKey(roomCode, playerId)
+        );
+        if (targetSocketId) {
+          io.to(targetSocketId).emit("PERSONAL_STATE", payload);
+        }
+      },
+    });
+
+    const botSimulator = new BotSimulator(engine);
+    botSimulatorRef = botSimulator;
+    rooms.set(roomCode, { engine, botSimulator });
 
     socket.join(roomCode);
     socketSessions.set(socket.id, { roomCode, isHost: true });
@@ -181,15 +318,17 @@ io.on("connection", (socket) => {
 
   socket.on("HOST_JOIN", ({ roomCode: rawCode, hostToken }) => {
     const roomCode = normalizeRoomCode(rawCode);
-    const engine = rooms.get(roomCode);
+    const room = rooms.get(roomCode);
 
-    if (!engine) {
+    if (!room) {
       socket.emit("ROOM_ERROR", {
         code: "ROOM_NOT_FOUND",
         message: `Room "${roomCode}" was not found.`,
       });
       return;
     }
+
+    const { engine } = room;
 
     if (hostToken && !engine.verifyHostToken(hostToken)) {
       socket.emit("ROOM_ERROR", {
@@ -212,15 +351,16 @@ io.on("connection", (socket) => {
       isHost: engine.verifyHostToken(hostToken),
     });
 
+    // Host TV receives PUBLIC_STATE only — NEVER PRIVATE_ROLE or PERSONAL_STATE.
     socket.emit("PUBLIC_STATE", engine.getPublicState());
     socket.emit("TAP_TEST_COUNT", engine.getTapTestState());
   });
 
   socket.on("JOIN_ROOM", ({ roomCode: rawCode, name, playerToken }) => {
     const roomCode = normalizeRoomCode(rawCode);
-    const engine = rooms.get(roomCode);
+    const room = rooms.get(roomCode);
 
-    if (!engine) {
+    if (!room) {
       socket.emit("ROOM_ERROR", {
         code: "ROOM_NOT_FOUND",
         message: `Room "${roomCode}" was not found. Check the 4-letter code.`,
@@ -228,6 +368,7 @@ io.on("connection", (socket) => {
       return;
     }
 
+    const { engine } = room;
     const result = engine.addOrReconnectPlayer({ name, playerToken });
     if (!result.ok) {
       socket.emit("ROOM_ERROR", result.error);
@@ -265,6 +406,16 @@ io.on("connection", (socket) => {
     });
     socket.emit("TAP_TEST_COUNT", engine.getTapTestState());
 
+    // Re-send private role & personal state exclusively to the reconnecting socket
+    const privateRole = engine.getPrivateRole(result.player.id);
+    if (privateRole) {
+      socket.emit("PRIVATE_ROLE", privateRole);
+    }
+    const personalState = engine.getPersonalState(result.player.id);
+    if (personalState) {
+      socket.emit("PERSONAL_STATE", personalState);
+    }
+
     io.to(roomCode).emit("PUBLIC_STATE", engine.getPublicState());
   });
 
@@ -276,17 +427,129 @@ io.on("connection", (socket) => {
       return;
     }
 
-    const engine = rooms.get(roomCode);
-    if (!engine) {
+    const room = rooms.get(roomCode);
+    if (!room) {
       return;
     }
 
-    const tapResult = engine.incrementTapTest(session.playerId);
+    const tapResult = room.engine.incrementTapTest(session.playerId);
     if (!tapResult) {
       return;
     }
 
     io.to(roomCode).emit("TAP_TEST_COUNT", tapResult);
+  });
+
+  // --- Phase 3 Host Controls ---
+
+  socket.on("START_GAME", (payload) => {
+    const lookup = getHostRoomForSocket(socket.id, payload?.roomCode);
+    if ("error" in lookup) {
+      socket.emit("ROOM_ERROR", lookup.error);
+      return;
+    }
+
+    const result = lookup.room.engine.startGame();
+    if (!result.ok) {
+      socket.emit("ROOM_ERROR", result.error);
+      return;
+    }
+
+    console.log(`[room:${lookup.roomCode}] match started`);
+  });
+
+  socket.on("SPAWN_DEV_BOTS", (payload) => {
+    if (!isDevBotsEnabled()) {
+      socket.emit("ROOM_ERROR", {
+        code: "DEV_BOTS_DISABLED",
+        message: "Dev bot simulator is disabled on this server.",
+      });
+      return;
+    }
+
+    const lookup = getHostRoomForSocket(socket.id, payload?.roomCode);
+    if ("error" in lookup) {
+      socket.emit("ROOM_ERROR", lookup.error);
+      return;
+    }
+
+    const result = lookup.room.botSimulator.spawnBots(payload?.count);
+    if (!result.ok) {
+      socket.emit("ROOM_ERROR", result.error);
+      return;
+    }
+
+    console.log(
+      `[room:${lookup.roomCode}] spawned ${result.addedCount} dev bot(s) (total: ${result.totalPlayers})`
+    );
+  });
+
+  socket.on("CLEAR_DEV_BOTS", (payload) => {
+    if (!isDevBotsEnabled()) {
+      socket.emit("ROOM_ERROR", {
+        code: "DEV_BOTS_DISABLED",
+        message: "Dev bot simulator is disabled on this server.",
+      });
+      return;
+    }
+
+    const lookup = getHostRoomForSocket(socket.id, payload?.roomCode);
+    if ("error" in lookup) {
+      socket.emit("ROOM_ERROR", lookup.error);
+      return;
+    }
+
+    const result = lookup.room.botSimulator.clearBots();
+    if (!result.ok) {
+      socket.emit("ROOM_ERROR", result.error);
+      return;
+    }
+
+    console.log(
+      `[room:${lookup.roomCode}] cleared ${result.removedCount} dev bot(s)`
+    );
+  });
+
+  socket.on("RESET_TO_LOBBY", (payload) => {
+    const lookup = getHostRoomForSocket(socket.id, payload?.roomCode);
+    if ("error" in lookup) {
+      socket.emit("ROOM_ERROR", lookup.error);
+      return;
+    }
+
+    const result = lookup.room.engine.resetToLobby();
+    if (!result.ok) {
+      socket.emit("ROOM_ERROR", result.error);
+      return;
+    }
+
+    console.log(`[room:${lookup.roomCode}] reset to LOBBY`);
+  });
+
+  // --- Phase 3 Player Intents ---
+
+  socket.on("ROLE_PEEK_CONFIRMED", () => {
+    const playerSession = getPlayerSessionForSocket(socket.id);
+    if (!playerSession) return;
+    playerSession.room.engine.confirmRolePeek(playerSession.playerId);
+  });
+
+  socket.on("HOLD_START", () => {
+    const playerSession = getPlayerSessionForSocket(socket.id);
+    if (!playerSession) return;
+    playerSession.room.engine.handleHoldStart(playerSession.playerId);
+  });
+
+  socket.on("HOLD_END", () => {
+    const playerSession = getPlayerSessionForSocket(socket.id);
+    if (!playerSession) return;
+    playerSession.room.engine.handleHoldEnd(playerSession.playerId);
+  });
+
+  socket.on("PLAYER_TAP", () => {
+    const playerSession = getPlayerSessionForSocket(socket.id);
+    if (!playerSession) return;
+    playerSession.room.engine.handlePlayerTap(playerSession.playerId);
   });
 
   socket.on("disconnect", (reason) => {
@@ -298,12 +561,15 @@ io.on("connection", (socket) => {
 // Clean up empty rooms only after extended inactivity.
 const cleanupInterval = setInterval(() => {
   const now = Date.now();
-  for (const [roomCode, engine] of rooms.entries()) {
-    const activeSocketsInRoom = io.sockets.adapter.rooms.get(roomCode)?.size ?? 0;
+  for (const [roomCode, room] of rooms.entries()) {
+    const activeSocketsInRoom =
+      io.sockets.adapter.rooms.get(roomCode)?.size ?? 0;
     if (
       activeSocketsInRoom === 0 &&
-      now - engine.getLastActivityAt() > IDLE_ROOM_TTL_MS
+      now - room.engine.getLastActivityAt() > IDLE_ROOM_TTL_MS
     ) {
+      room.botSimulator.destroy();
+      room.engine.destroy();
       rooms.delete(roomCode);
       console.log(`[room] cleaned up idle room ${roomCode}`);
     }
@@ -314,6 +580,6 @@ cleanupInterval.unref();
 httpServer.listen(PORT, HOST, () => {
   const lanIp = detectLanIp();
   console.log(
-    `[server] Blackbox Breach server listening on http://${HOST}:${PORT} (LAN IP: ${lanIp ?? "none"}, tick target: ${TICK_RATE_HZ}Hz)`
+    `[server] Blackbox Breach server listening on http://${HOST}:${PORT} (LAN IP: ${lanIp ?? "none"}, tick target: ${TICK_RATE_HZ}Hz, devBots: ${isDevBotsEnabled()})`
   );
 });

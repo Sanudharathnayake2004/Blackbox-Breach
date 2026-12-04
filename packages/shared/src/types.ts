@@ -17,6 +17,15 @@ export interface LobbyPlayer {
   isBot?: boolean;
 }
 
+/**
+ * Public player view broadcast during active match phases.
+ * MUST NEVER contain `role`, `siphoningHolders`, or live hold status.
+ */
+export interface PublicPlayer extends LobbyPlayer {
+  isAlive: boolean;
+  lockedUntil: number | null;
+}
+
 export interface ActiveSurge {
   id: number;
   index: number;
@@ -40,8 +49,19 @@ export interface MatchAward {
  */
 export type GamePhase =
   | { phase: "LOBBY"; roomCode: string; players: LobbyPlayer[] }
-  | { phase: "ROLE_BRIEFING"; endsAt: number; confirmedIds: string[] }
-  | { phase: "CRISIS_COUNTDOWN"; round: number; endsAt: number }
+  | {
+      phase: "ROLE_BRIEFING";
+      endsAt: number;
+      confirmedIds: string[];
+      players: PublicPlayer[];
+    }
+  | {
+      phase: "CRISIS_COUNTDOWN";
+      round: number;
+      endsAt: number;
+      scores: MatchScores;
+      players: PublicPlayer[];
+    }
   | {
       phase: "CRISIS_ACTIVE";
       round: number;
@@ -50,6 +70,8 @@ export type GamePhase =
       activeChannelCount: number; // Aggregate count only — never player IDs
       stabilityTrend: StabilityTrend;
       activeSurge: ActiveSurge | null;
+      scores: MatchScores;
+      players: PublicPlayer[];
     }
   | {
       phase: "BLACKBOX_REPORT";
@@ -58,6 +80,8 @@ export type GamePhase =
       endedAtSec: number;
       clues: string[];
       endsAt: number;
+      scores: MatchScores;
+      players: PublicPlayer[];
     }
   | {
       phase: "LOCKOUT_VOTE";
@@ -95,9 +119,12 @@ export interface PrivateRolePayload {
  */
 export interface PlayerPersonalState {
   heat: number; // 0..100
+  isHolding: boolean;
+  isSiphoning: boolean;
   lockedUntil: number | null; // Epoch ms when overheat lockout clears, or null
-  relayChargeAvailable: boolean;
+  rogueTapReadyAt: number | null; // Epoch ms when Saboteur Rogue Tap cooldown clears, or null
   isAlive: boolean;
+  relayChargeAvailable: boolean;
 }
 
 export type RoomErrorCode =

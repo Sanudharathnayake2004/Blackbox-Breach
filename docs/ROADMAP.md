@@ -13,15 +13,15 @@ Rule: Complete one phase per focused chat, pass its verification gate, and `git 
 - **Verify:** Both servers start via root `npm run dev`, `/host` and `/play` render placeholders, and `npm run typecheck` passes with zero errors.
 
 ## Phase 2: Lobby, QR Join & Reconnection Pipe
-- [ ] Host TV generates 4-letter room code + QR code (`qrcode.react`) and live player list
-- [ ] Mobile `/play/[code]` joins with name and persists `playerToken` in `localStorage`
-- [ ] Temporary "Tap Test" button increments a live counter on Host TV
+- [x] Host TV generates 4-letter room code + QR code (`qrcode.react`) and live player list
+- [x] Mobile `/play/[code]` joins with name and persists `playerToken` in `localStorage`
+- [x] Temporary "Tap Test" button increments a live counter on Host TV
 - **Verify:** Join from a real phone over local Wi-Fi via QR code, test live tap sync, refresh phone browser, and confirm automatic slot reconnection.
 
 ## Phase 3: Decoupled `RoomEngine` & Dev Bot Simulator
-- [ ] Implement pure TS `RoomEngine` (no Socket.IO imports) for `ROLE_BRIEFING`, `CRISIS_COUNTDOWN`, and 10 Hz `CRISIS_ACTIVE` loop
-- [ ] Wire private `PRIVATE_ROLE` delivery, auto-scaling stability, 2s siphon flip, heat/6s lockout, Glitch Surges, and Rogue Taps
-- [ ] Add env-gated dev-only "Spawn 8 Bots" button in Lobby
+- [x] Implement pure TS `RoomEngine` (no Socket.IO imports) for `ROLE_BRIEFING`, `CRISIS_COUNTDOWN`, and 10 Hz `CRISIS_ACTIVE` loop
+- [x] Wire private `PRIVATE_ROLE` delivery, auto-scaling stability, 2s siphon flip, heat/6s lockout, Glitch Surges, and Rogue Taps
+- [x] Add env-gated dev-only "Spawn 8 Bots" button in Lobby
 - **Verify:** Run a crisis round with 8 bots and inspect Host TV WebSocket frames in DevTools to confirm `role` never appears in public broadcasts.
 
 ## Phase 4: Mobile 1-Button Stealth Controller

@@ -3,25 +3,31 @@ import type {
   LobbyPlayer,
   PlayerPersonalState,
   PrivateRolePayload,
+  PublicPlayer,
   RoomErrorPayload,
 } from "./types.js";
 
 /**
- * Compile-time guarantee that PUBLIC_STATE (GamePhase) and LobbyPlayer
- * NEVER expose private role or per-player live hold fields.
+ * Compile-time guarantee that PUBLIC_STATE (GamePhase), LobbyPlayer, and PublicPlayer
+ * NEVER expose private role or per-player live hold/siphon fields.
  */
 type ForbiddenPublicKeys =
   | "role"
   | "siphoningHolders"
   | "holdingPlayerIds"
   | "isHolding"
+  | "isSiphoning"
   | "activeHoldersByPlayer";
 
-type RejectForbiddenKeys<T> = T extends object
-  ? Extract<keyof T, ForbiddenPublicKeys> extends never
-    ? T
-    : never
-  : T;
+type HasForbiddenKey<T> = T extends readonly (infer U)[]
+  ? HasForbiddenKey<U>
+  : T extends object
+    ? Extract<keyof T, ForbiddenPublicKeys> extends never
+      ? true extends { [K in keyof T]: HasForbiddenKey<T[K]> }[keyof T]
+        ? true
+        : false
+      : true
+    : false;
 
 type AssertEqual<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
@@ -30,15 +36,20 @@ type AssertEqual<A, B> =
 
 type AssertTrue<T extends true> = T;
 
-export type PublicStatePayload = RejectForbiddenKeys<GamePhase>;
+export type PublicStatePayload = HasForbiddenKey<GamePhase> extends false
+  ? GamePhase
+  : never;
 
-// Compile-time invariants: if forbidden keys are ever added to GamePhase or LobbyPlayer,
-// TypeScript compilation will fail immediately.
+// Compile-time invariants: if forbidden keys are ever added anywhere inside
+// GamePhase, LobbyPlayer, or PublicPlayer, TypeScript compilation will fail immediately.
 type _GamePhaseHasNoForbiddenKeys = AssertTrue<
-  AssertEqual<PublicStatePayload, GamePhase>
+  AssertEqual<HasForbiddenKey<GamePhase>, false>
 >;
 type _LobbyPlayerHasNoForbiddenKeys = AssertTrue<
-  AssertEqual<RejectForbiddenKeys<LobbyPlayer>, LobbyPlayer>
+  AssertEqual<HasForbiddenKey<LobbyPlayer>, false>
+>;
+type _PublicPlayerHasNoForbiddenKeys = AssertTrue<
+  AssertEqual<HasForbiddenKey<PublicPlayer>, false>
 >;
 
 export interface HostJoinPayload {
@@ -54,6 +65,15 @@ export interface JoinRoomPayload {
 
 export interface LobbyTapTestPayload {
   roomCode: string;
+}
+
+export interface HostRoomActionPayload {
+  roomCode?: string;
+}
+
+export interface SpawnDevBotsPayload {
+  roomCode?: string;
+  count?: number;
 }
 
 export interface RoomCreatedPayload {
@@ -90,13 +110,17 @@ export interface ClientToServerEvents {
   JOIN_ROOM: (payload: JoinRoomPayload) => void;
   LOBBY_TAP_TEST: (payload: LobbyTapTestPayload) => void;
 
-  // Future Host controls (Phase 3+)
-  HOST_START_GAME: (payload: { roomCode: string }) => void;
+  // Phase 3 Host match & Dev Bot controls
+  START_GAME: (payload?: HostRoomActionPayload) => void;
+  SPAWN_DEV_BOTS: (payload?: SpawnDevBotsPayload) => void;
+  CLEAR_DEV_BOTS: (payload?: HostRoomActionPayload) => void;
+  RESET_TO_LOBBY: (payload?: HostRoomActionPayload) => void;
+
+  // Future Host controls (Phase 5+)
   HOST_SKIP_TO_VOTE: (payload: { roomCode: string }) => void;
   HOST_PLAY_AGAIN: (payload: { roomCode: string }) => void;
-  HOST_SPAWN_BOTS: (payload: { roomCode: string; count?: number }) => void;
 
-  // Future Player game intents (Phase 3+)
+  // Player game intents (Phase 3+)
   ROLE_PEEK_CONFIRMED: () => void;
   PLAYER_TAP: () => void;
   HOLD_START: () => void;
