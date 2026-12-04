@@ -41,17 +41,38 @@ type _LobbyPlayerHasNoForbiddenKeys = AssertTrue<
   AssertEqual<RejectForbiddenKeys<LobbyPlayer>, LobbyPlayer>
 >;
 
-export type HostCreateRoomResponse =
-  | { ok: true; roomCode: string }
-  | { ok: false; error: RoomErrorPayload };
+export interface HostJoinPayload {
+  roomCode: string;
+  hostToken?: string;
+}
 
-export type PlayerJoinResponse =
-  | { ok: true; playerId: string; playerToken: string }
-  | { ok: false; error: RoomErrorPayload };
+export interface JoinRoomPayload {
+  roomCode: string;
+  name?: string;
+  playerToken?: string;
+}
 
-export type PlayerReconnectResponse =
-  | { ok: true; playerId: string }
-  | { ok: false; error: RoomErrorPayload };
+export interface LobbyTapTestPayload {
+  roomCode: string;
+}
+
+export interface RoomCreatedPayload {
+  roomCode: string;
+  hostToken: string;
+  lanIp: string | null;
+}
+
+export interface PlayerJoinedPayload {
+  roomCode: string;
+  playerId: string;
+  playerToken: string;
+  name: string;
+}
+
+export interface TapTestCountPayload {
+  count: number;
+  lastPlayerName: string;
+}
 
 export interface PingTestPayload {
   sentAt: number;
@@ -63,24 +84,19 @@ export interface PongTestPayload {
 }
 
 export interface ClientToServerEvents {
-  // Host controls
-  HOST_CREATE_ROOM: (callback?: (res: HostCreateRoomResponse) => void) => void;
+  // Phase 2 Lobby & Reconnection events
+  CREATE_ROOM: () => void;
+  HOST_JOIN: (payload: HostJoinPayload) => void;
+  JOIN_ROOM: (payload: JoinRoomPayload) => void;
+  LOBBY_TAP_TEST: (payload: LobbyTapTestPayload) => void;
+
+  // Future Host controls (Phase 3+)
   HOST_START_GAME: (payload: { roomCode: string }) => void;
   HOST_SKIP_TO_VOTE: (payload: { roomCode: string }) => void;
   HOST_PLAY_AGAIN: (payload: { roomCode: string }) => void;
   HOST_SPAWN_BOTS: (payload: { roomCode: string; count?: number }) => void;
 
-  // Player lifecycle
-  PLAYER_JOIN: (
-    payload: { roomCode: string; name: string; playerToken?: string },
-    callback?: (res: PlayerJoinResponse) => void
-  ) => void;
-  PLAYER_RECONNECT: (
-    payload: { roomCode: string; playerToken: string },
-    callback?: (res: PlayerReconnectResponse) => void
-  ) => void;
-
-  // Player game intents
+  // Future Player game intents (Phase 3+)
   ROLE_PEEK_CONFIRMED: () => void;
   PLAYER_TAP: () => void;
   HOLD_START: () => void;
@@ -88,16 +104,22 @@ export interface ClientToServerEvents {
   CAST_VOTE: (payload: { targetPlayerId: string }) => void;
   SKIP_VOTE: () => void;
 
-  // Phase 1 temporary connectivity verification event
+  // Connectivity verification event
   PING_TEST: (payload: PingTestPayload) => void;
 }
 
 export interface ServerToClientEvents {
+  // Phase 2 Lobby & Reconnection events
+  ROOM_CREATED: (payload: RoomCreatedPayload) => void;
+  PLAYER_JOINED: (payload: PlayerJoinedPayload) => void;
   PUBLIC_STATE: (state: PublicStatePayload) => void;
-  PRIVATE_ROLE: (payload: PrivateRolePayload) => void;
-  PERSONAL_STATE: (payload: PlayerPersonalState) => void;
+  TAP_TEST_COUNT: (payload: TapTestCountPayload) => void;
   ROOM_ERROR: (payload: RoomErrorPayload) => void;
 
-  // Phase 1 temporary connectivity verification event
+  // Future Private events (Phase 3+)
+  PRIVATE_ROLE: (payload: PrivateRolePayload) => void;
+  PERSONAL_STATE: (payload: PlayerPersonalState) => void;
+
+  // Connectivity verification event
   PONG_TEST: (payload: PongTestPayload) => void;
 }

@@ -13,8 +13,7 @@ export type WinnerFaction = "OPERATORS" | "SABOTEURS";
 export interface LobbyPlayer {
   id: string;
   name: string;
-  isAlive: boolean;
-  isConnected: boolean;
+  connected: boolean;
   isBot?: boolean;
 }
 
@@ -106,6 +105,8 @@ export type RoomErrorCode =
   | "ROOM_FULL"
   | "GAME_ALREADY_STARTED"
   | "INVALID_NAME"
+  | "DUPLICATE_NAME"
+  | "INVALID_TOKEN"
   | "NOT_HOST"
   | "INVALID_PHASE"
   | "NOT_ENOUGH_PLAYERS"

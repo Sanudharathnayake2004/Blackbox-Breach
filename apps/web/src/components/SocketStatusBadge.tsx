@@ -1,14 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { io, type Socket } from "socket.io-client";
-import type {
-  ClientToServerEvents,
-  ServerToClientEvents,
-} from "@blackbox/shared";
-
-const SOCKET_URL =
-  process.env.NEXT_PUBLIC_SOCKET_URL ?? "http://localhost:4000";
+import { getSocket } from "@/lib/socket";
 
 type ConnectionStatus = "DISCONNECTED" | "CONNECTED";
 
@@ -17,12 +10,7 @@ export function SocketStatusBadge() {
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
 
   useEffect(() => {
-    const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(
-      SOCKET_URL,
-      {
-        transports: ["websocket", "polling"],
-      }
-    );
+    const socket = getSocket();
 
     const handleConnect = () => {
       socket.emit("PING_TEST", { sentAt: Date.now() });
@@ -43,12 +31,15 @@ export function SocketStatusBadge() {
     socket.on("disconnect", handleDisconnect);
     socket.on("connect_error", handleDisconnect);
 
+    if (socket.connected) {
+      handleConnect();
+    }
+
     return () => {
       socket.off("connect", handleConnect);
       socket.off("PONG_TEST", handlePong);
       socket.off("disconnect", handleDisconnect);
       socket.off("connect_error", handleDisconnect);
-      socket.disconnect();
     };
   }, []);
 

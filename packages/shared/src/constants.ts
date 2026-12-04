@@ -5,6 +5,10 @@
 
 // --- Lobby & Match Structure ---
 export const ROOM_CODE_LENGTH = 4;
+/** Unambiguous uppercase alphabet (excludes I and O). */
+export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+export const MIN_PLAYER_NAME_LENGTH = 1;
+export const MAX_PLAYER_NAME_LENGTH = 16;
 export const MIN_PLAYERS = 4;
 export const MAX_PLAYERS = 10;
 
