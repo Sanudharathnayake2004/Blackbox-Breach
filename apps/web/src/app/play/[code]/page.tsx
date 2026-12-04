@@ -1,4 +1,14 @@
+import type { Viewport } from "next";
 import { PlayLobbyClient } from "./PlayLobbyClient";
+
+export const viewport: Viewport = {
+  themeColor: "#0A0B0E",
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+  viewportFit: "cover",
+};
 
 export default async function PlayRoomPage({
   params,

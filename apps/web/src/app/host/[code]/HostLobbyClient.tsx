@@ -18,6 +18,7 @@ import {
   type TapTestCountPayload,
 } from "@blackbox/shared";
 import { getSocket, resolveSocketUrl } from "@/lib/socket";
+import { useWakeLock } from "@/hooks/useWakeLock";
 
 interface HostLobbyClientProps {
   roomCode: string;
@@ -100,6 +101,8 @@ export function HostLobbyClient({ roomCode }: HostLobbyClientProps) {
 
   // Smooth local 100ms clock for countdowns & shrinking surge bar
   const currentPhase = gameState?.phase ?? "LOBBY";
+  // Screen Wake Lock active on Host TV whenever the match is outside LOBBY
+  useWakeLock(gameState !== null && currentPhase !== "LOBBY");
   useEffect(() => {
     if (currentPhase === "LOBBY") return;
     setNowMs(Date.now());
@@ -349,7 +352,7 @@ export function HostLobbyClient({ roomCode }: HostLobbyClientProps) {
             PRIVATE AUTHENTICATION IN PROGRESS
           </p>
           <h1 className="mt-4 max-w-4xl text-4xl font-black tracking-tight text-zinc-50 sm:text-6xl">
-            SHIELD YOUR SCREEN. CHECK YOUR ROLE TO AUTHENTICATE.
+            SHIELD YOUR SCREEN. HOLD 2s TO AUTHENTICATE.
           </h1>
 
           {/* X / N READY Progress Bar */}

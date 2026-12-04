@@ -25,8 +25,8 @@ Rule: Complete one phase per focused chat, pass its verification gate, and `git 
 - **Verify:** Run a crisis round with 8 bots and inspect Host TV WebSocket frames in DevTools to confirm `role` never appears in public broadcasts.
 
 ## Phase 4: Mobile 1-Button Stealth Controller
-- [ ] Build `100dvh` `#0A0B0E` controller with Pointer Events (`pointerdown`/`pointerup`/`pointercancel`), single-finger lock, and 300ms tap/hold split
-- [ ] Implement 2s hold-to-peek role reveal, Saboteur `▼` siphon feedback, Android haptics + iOS edge heat ring, and Screen Wake Lock
+- [x] Build `100dvh` `#0A0B0E` controller with Pointer Events (`pointerdown`/`pointerup`/`pointercancel`), single-finger lock, and 300ms tap/hold split
+- [x] Implement 2s hold-to-peek role reveal, Saboteur `▼` siphon feedback, Android haptics + iOS edge heat ring, and Screen Wake Lock
 - **Verify:** Test on a real phone over a local HTTPS tunnel; confirm long-press never selects text/opens menus and interrupted touches never leave holds stuck.
 
 ## Phase 5: Blackbox Report, Spotlight Vote & Full Match Loop

@@ -19,6 +19,11 @@ import {
   type RoomErrorPayload,
   type TapTestCountPayload,
 } from "@blackbox/shared";
+import { CrisisController } from "@/components/controller/CrisisController";
+import { HoldToPeekRole } from "@/components/controller/HoldToPeekRole";
+import { StealthViewport } from "@/components/controller/StealthViewport";
+import { useHaptics } from "@/hooks/useHaptics";
+import { useWakeLock } from "@/hooks/useWakeLock";
 import { getSocket } from "@/lib/socket";
 
 interface PlayLobbyClientProps {
@@ -83,6 +88,8 @@ function clearStoredSession(roomCode: string): void {
 type ViewState = "CHECKING" | "JOIN_FORM" | "JOINED";
 
 export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
+  const { vibrate } = useHaptics();
+
   const [viewState, setViewState] = useState<ViewState>("CHECKING");
   const [socketConnected, setSocketConnected] = useState(false);
 
@@ -96,23 +103,24 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
   const [roomTapCount, setRoomTapCount] = useState<number | null>(null);
   const [ripples, setRipples] = useState<Ripple[]>([]);
 
-  // Phase 3 live match state
+  // Live match state
   const [gameState, setGameState] = useState<GamePhase | null>(null);
   const [privateRole, setPrivateRole] = useState<PrivateRolePayload | null>(null);
   const [personalState, setPersonalState] = useState<PlayerPersonalState | null>(
     null
   );
-  const [roleRevealed, setRoleRevealed] = useState(false);
-  const [localHolding, setLocalHolding] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const rippleIdRef = useRef(0);
+  const rippleTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const sessionRef = useRef<StoredPlayerSession | null>(null);
-  const localHoldingRef = useRef(false);
 
   const currentPhase = gameState?.phase ?? "LOBBY";
 
-  // Smooth local clock for Phase 3 test readouts (lockout / countdown / cooldown)
+  // Screen Wake Lock active on mobile whenever the match is outside LOBBY
+  useWakeLock(viewState === "JOINED" && currentPhase !== "LOBBY");
+
+  // Smooth local 100ms clock for countdowns and server-authoritative lockout timers
   useEffect(() => {
     if (currentPhase === "LOBBY") return;
     setNowMs(Date.now());
@@ -124,25 +132,15 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
     };
   }, [currentPhase]);
 
-  // Release any active hold if phase leaves CRISIS_ACTIVE or window blurs
   useEffect(() => {
-    const releaseHold = () => {
-      if (localHoldingRef.current) {
-        localHoldingRef.current = false;
-        setLocalHolding(false);
-        getSocket().emit("HOLD_END");
-      }
-    };
-
-    if (currentPhase !== "CRISIS_ACTIVE") {
-      releaseHold();
-    }
-
-    window.addEventListener("blur", releaseHold);
+    const timers = rippleTimersRef.current;
     return () => {
-      window.removeEventListener("blur", releaseHold);
+      for (const timer of timers) {
+        clearTimeout(timer);
+      }
+      timers.clear();
     };
-  }, [currentPhase]);
+  }, []);
 
   useEffect(() => {
     const socket = getSocket();
@@ -174,8 +172,6 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
 
     const handleDisconnect = () => {
       setSocketConnected(false);
-      localHoldingRef.current = false;
-      setLocalHolding(false);
     };
 
     const handlePlayerJoined = (payload: PlayerJoinedPayload) => {
@@ -205,9 +201,6 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
       if (state.phase === "LOBBY") {
         setPrivateRole(null);
         setPersonalState(null);
-        setRoleRevealed(false);
-        localHoldingRef.current = false;
-        setLocalHolding(false);
       }
     };
 
@@ -217,11 +210,6 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
 
     const handlePersonalState = (payload: PlayerPersonalState) => {
       setPersonalState(payload);
-      if (!payload.isHolding && localHoldingRef.current) {
-        // Server forced release (e.g., overheat lockout)
-        localHoldingRef.current = false;
-        setLocalHolding(false);
-      }
     };
 
     const handleRoomError = (payload: RoomErrorPayload) => {
@@ -298,21 +286,14 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
   const handlePadPointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       event.preventDefault();
+      if (event.pointerType === "mouse" && event.button !== 0) {
+        return;
+      }
 
       const socket = getSocket();
       socket.emit("LOBBY_TAP_TEST", { roomCode });
       setLocalTapCount((count) => count + 1);
-
-      if (
-        typeof navigator !== "undefined" &&
-        typeof navigator.vibrate === "function"
-      ) {
-        try {
-          navigator.vibrate(15);
-        } catch {
-          // Ignore haptics errors on unsupported browsers.
-        }
-      }
+      vibrate(15);
 
       const nextId = rippleIdRef.current + 1;
       rippleIdRef.current = nextId;
@@ -323,37 +304,30 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
       };
       setRipples((prev) => [...prev.slice(-4), newRipple]);
 
-      window.setTimeout(() => {
+      const timer = setTimeout(() => {
+        rippleTimersRef.current.delete(timer);
         setRipples((prev) => prev.filter((r) => r.id !== nextId));
       }, 220);
+      rippleTimersRef.current.add(timer);
     },
-    [roomCode]
+    [roomCode, vibrate]
   );
 
-  // Minimal Phase 3 test handlers (Phase 4 replaces this with 300ms stealth FSM)
-  const handleRevealAndConfirmRole = () => {
-    setRoleRevealed(true);
+  const handleConfirmRolePeek = useCallback(() => {
     getSocket().emit("ROLE_PEEK_CONFIRMED");
-  };
+  }, []);
 
-  const handleTestHoldDown = (event: PointerEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    if (localHoldingRef.current) return;
-    localHoldingRef.current = true;
-    setLocalHolding(true);
-    getSocket().emit("HOLD_START");
-  };
-
-  const handleTestHoldUp = () => {
-    if (!localHoldingRef.current) return;
-    localHoldingRef.current = false;
-    setLocalHolding(false);
-    getSocket().emit("HOLD_END");
-  };
-
-  const handleTestTap = () => {
+  const handleCrisisTap = useCallback(() => {
     getSocket().emit("PLAYER_TAP");
-  };
+  }, []);
+
+  const handleCrisisHoldStart = useCallback(() => {
+    getSocket().emit("HOLD_START");
+  }, []);
+
+  const handleCrisisHoldEnd = useCallback(() => {
+    getSocket().emit("HOLD_END");
+  }, []);
 
   if (viewState === "CHECKING") {
     return (
@@ -450,7 +424,7 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
     );
   }
 
-  // --- JOINED: PHASE 3 MINIMAL TEST VIEWS ---
+  // --- JOINED: PRODUCTION PHASE 4 STEALTH SCREENS ---
 
   if (gameState?.phase === "ROLE_BRIEFING") {
     const isConfirmed =
@@ -461,54 +435,14 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
     );
 
     return (
-      <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#0A0B0E] px-6 py-8 text-center text-zinc-100">
-        <div className="w-full max-w-sm rounded-2xl border border-[#2A2F3A] bg-[#111319] p-7">
-          <div className="mb-4 flex items-center justify-between font-mono text-xs uppercase tracking-[0.2em] text-zinc-500">
-            <span>{playerName}</span>
-            <span>{remainingSec}s</span>
-          </div>
-
-          <p className="font-mono text-xs uppercase tracking-[0.28em] text-amber-300">
-            ROLE BRIEFING (PHASE 3 TEST)
-          </p>
-
-          {roleRevealed || isConfirmed ? (
-            <div className="mt-6 rounded-xl border border-[#2A2F3A] bg-[#0A0B0E] p-6">
-              <p className="font-mono text-xs uppercase tracking-[0.2em] text-zinc-500">
-                YOUR ASSIGNED ROLE
-              </p>
-              <p
-                className={`mt-2 font-mono text-3xl font-black tracking-[0.15em] ${
-                  privateRole?.role === "SABOTEUR"
-                    ? "text-red-400"
-                    : "text-emerald-300"
-                }`}
-              >
-                {privateRole?.role ?? "LOADING..."}
-              </p>
-              {privateRole?.role === "SABOTEUR" &&
-                privateRole.allyNames.length > 0 && (
-                  <p className="mt-3 font-mono text-xs uppercase tracking-[0.18em] text-red-200">
-                    ALLY: {privateRole.allyNames.join(", ")}
-                  </p>
-                )}
-              <p className="mt-4 font-mono text-xs text-zinc-400">
-                {isConfirmed
-                  ? `CONFIRMED (${gameState.confirmedIds.length}/${gameState.players.length} READY)`
-                  : "CONFIRMING..."}
-              </p>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={handleRevealAndConfirmRole}
-              className="mt-6 w-full cursor-pointer rounded-xl border border-amber-400/60 bg-amber-500/15 px-5 py-5 font-mono text-base font-bold uppercase tracking-[0.2em] text-amber-100 transition hover:bg-amber-500/25"
-            >
-              REVEAL ROLE &amp; CONFIRM
-            </button>
-          )}
-        </div>
-      </main>
+      <HoldToPeekRole
+        variant="fullscreen"
+        privateRole={privateRole}
+        confirmed={isConfirmed}
+        onConfirmed={handleConfirmRolePeek}
+        disabled={!socketConnected}
+        footerLabel={`${playerName} · ${remainingSec}s`}
+      />
     );
   }
 
@@ -519,217 +453,90 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
     );
 
     return (
-      <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#0A0B0E] px-6 text-center text-zinc-100">
-        <div className="w-full max-w-sm rounded-2xl border border-[#2A2F3A] bg-[#111319] p-8">
-          <p className="font-mono text-xs uppercase tracking-[0.25em] text-zinc-500">
-            ROUND {gameState.round} · {playerName}
-          </p>
-          <p className="my-6 font-mono text-7xl font-black tabular-nums text-amber-300">
-            {countdownSec}
-          </p>
-          <p className="font-mono text-sm font-bold uppercase tracking-[0.24em] text-zinc-200">
-            STAND BY — HANDS OFF
-          </p>
-        </div>
-      </main>
+      <StealthViewport
+        data-testid="crisis-countdown-screen"
+        onPointerDown={(e) => e.preventDefault()}
+        className="flex flex-col items-center justify-center px-6 text-center"
+      >
+        <p className="pointer-events-none font-mono text-[11px] uppercase tracking-[0.26em] text-[#2A2F3A]">
+          ROUND {gameState.round}
+        </p>
+        <p
+          data-testid="countdown-number"
+          className="pointer-events-none my-6 font-mono text-7xl font-black tabular-nums text-[#4A5264]"
+        >
+          {countdownSec}
+        </p>
+        <p className="pointer-events-none font-mono text-xs uppercase tracking-[0.24em] text-[#4A5264]">
+          RELEASE THUMB — STAND BY
+        </p>
+      </StealthViewport>
     );
   }
 
   if (gameState?.phase === "CRISIS_ACTIVE") {
-    const heat = personalState?.heat ?? 0;
-    const isHolding = personalState?.isHolding ?? localHolding;
-    const isSiphoning = personalState?.isSiphoning ?? false;
-    const lockRemainingMs =
-      personalState?.lockedUntil !== null &&
-      personalState?.lockedUntil !== undefined
-        ? Math.max(0, personalState.lockedUntil - nowMs)
-        : 0;
-    const isLockedOut = lockRemainingMs > 0;
-    const rogueCooldownMs =
-      personalState?.rogueTapReadyAt !== null &&
-      personalState?.rogueTapReadyAt !== undefined
-        ? Math.max(0, personalState.rogueTapReadyAt - nowMs)
-        : 0;
-
     return (
-      <main className="flex min-h-[100dvh] flex-col items-center justify-between bg-[#0A0B0E] px-5 py-6 text-zinc-100 select-none">
-        {/* Top Diagnostic Strip */}
-        <header className="flex w-full max-w-md items-center justify-between border-b border-[#2A2F3A] pb-3 font-mono text-xs uppercase tracking-[0.18em] text-zinc-400">
-          <span>
-            {playerName} · {privateRole?.role ?? "—"}
-          </span>
-          <span>ROUND {gameState.round}</span>
-        </header>
-
-        {/* Minimal Functional Phase 3 Test Controls */}
-        <section className="my-4 flex w-full max-w-md flex-1 flex-col justify-center gap-4">
-          {gameState.activeSurge && (
-            <div className="rounded-xl border border-amber-400/60 bg-amber-500/15 px-4 py-3 text-center font-mono text-xs font-bold uppercase tracking-[0.2em] text-amber-200">
-              GLITCH SURGE #{gameState.activeSurge.index} ACTIVE — TAP TO CLEAR
-            </div>
-          )}
-
-          {/* Server-Authoritative Personal Readout */}
-          <div className="rounded-2xl border border-[#2A2F3A] bg-[#111319] p-4 font-mono text-xs">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-zinc-400">HEAT</span>
-              <span
-                className={`font-bold tabular-nums ${
-                  heat >= 85 ? "text-red-400" : "text-zinc-100"
-                }`}
-              >
-                {Math.round(heat)}%
-              </span>
-            </div>
-            <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#0A0B0E]">
-              <div
-                className={`h-full transition-[width] duration-100 ${
-                  isLockedOut
-                    ? "bg-red-500"
-                    : heat >= 80
-                      ? "bg-amber-400"
-                      : "bg-cyan-400"
-                }`}
-                style={{ width: `${Math.min(100, Math.max(0, heat))}%` }}
-              />
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] uppercase tracking-[0.14em]">
-              <div className="rounded-lg border border-[#2A2F3A] bg-[#0A0B0E] px-3 py-2">
-                <span className="text-zinc-500">HOLD: </span>
-                <span className={isHolding ? "text-cyan-300" : "text-zinc-400"}>
-                  {isHolding ? "ACTIVE" : "IDLE"}
-                </span>
-              </div>
-              <div className="rounded-lg border border-[#2A2F3A] bg-[#0A0B0E] px-3 py-2">
-                <span className="text-zinc-500">SIPHON: </span>
-                <span
-                  className={
-                    isSiphoning ? "font-bold text-red-400" : "text-zinc-400"
-                  }
-                >
-                  {isSiphoning ? "DRAINING ▼" : "OFF"}
-                </span>
-              </div>
-              <div className="rounded-lg border border-[#2A2F3A] bg-[#0A0B0E] px-3 py-2">
-                <span className="text-zinc-500">LOCKOUT: </span>
-                <span
-                  className={
-                    isLockedOut ? "font-bold text-red-400" : "text-emerald-300"
-                  }
-                >
-                  {isLockedOut
-                    ? `${(lockRemainingMs / 1000).toFixed(1)}s`
-                    : "CLEAR"}
-                </span>
-              </div>
-              {privateRole?.role === "SABOTEUR" ? (
-                <div className="rounded-lg border border-[#2A2F3A] bg-[#0A0B0E] px-3 py-2">
-                  <span className="text-zinc-500">ROGUE TAP: </span>
-                  <span
-                    className={
-                      rogueCooldownMs > 0
-                        ? "text-amber-300"
-                        : "text-emerald-300"
-                    }
-                  >
-                    {rogueCooldownMs > 0
-                      ? `${(rogueCooldownMs / 1000).toFixed(1)}s`
-                      : "READY"}
-                  </span>
-                </div>
-              ) : (
-                <div className="rounded-lg border border-[#2A2F3A] bg-[#0A0B0E] px-3 py-2">
-                  <span className="text-zinc-500">STATUS: </span>
-                  <span className="text-zinc-300">
-                    {personalState?.isAlive === false ? "EJECTED" : "ALIVE"}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Functional HOLD Test Button */}
-          <button
-            type="button"
-            disabled={isLockedOut || !socketConnected}
-            onPointerDown={handleTestHoldDown}
-            onPointerUp={handleTestHoldUp}
-            onPointerCancel={handleTestHoldUp}
-            onPointerLeave={handleTestHoldUp}
-            onContextMenu={(e) => e.preventDefault()}
-            className={`w-full cursor-pointer rounded-2xl border px-6 py-10 font-mono text-xl font-black uppercase tracking-[0.22em] transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              isHolding
-                ? isSiphoning
-                  ? "border-red-400 bg-red-500/25 text-red-100"
-                  : "border-cyan-400 bg-cyan-500/25 text-cyan-100"
-                : "border-[#2A2F3A] bg-[#161922] text-zinc-100 hover:border-zinc-500"
-            }`}
-          >
-            {isLockedOut
-              ? `OVERHEATED (${(lockRemainingMs / 1000).toFixed(1)}s)`
-              : isHolding
-                ? isSiphoning
-                  ? "HOLDING · SIPHONING ▼"
-                  : "HOLDING..."
-                : "HOLD TO CHARGE"}
-          </button>
-
-          {/* Functional TAP Test Button */}
-          <button
-            type="button"
-            disabled={isLockedOut || !socketConnected}
-            onClick={handleTestTap}
-            className="w-full cursor-pointer rounded-2xl border border-amber-400/50 bg-amber-500/15 px-6 py-5 font-mono text-base font-bold uppercase tracking-[0.22em] text-amber-100 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {gameState.activeSurge
-              ? "TAP (CLEAR SURGE)"
-              : privateRole?.role === "SABOTEUR"
-                ? "TAP (ROGUE TAP)"
-                : "TAP"}
-          </button>
-        </section>
-
-        <footer className="w-full max-w-md border-t border-[#2A2F3A] pt-3 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-600">
-          PHASE 3 FUNCTIONAL TEST CONTROLS · STEALTH PAD IN PHASE 4
-        </footer>
-      </main>
+      <CrisisController
+        privateRole={privateRole}
+        personalState={personalState}
+        socketConnected={socketConnected}
+        nowMs={nowMs}
+        onTap={handleCrisisTap}
+        onHoldStart={handleCrisisHoldStart}
+        onHoldEnd={handleCrisisHoldEnd}
+      />
     );
   }
 
   if (gameState?.phase === "BLACKBOX_REPORT") {
     return (
-      <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#0A0B0E] px-6 text-center text-zinc-100">
-        <div className="w-full max-w-sm rounded-2xl border border-[#2A2F3A] bg-[#111319] p-8">
-          <p className="font-mono text-xs uppercase tracking-[0.25em] text-zinc-500">
-            ROUND {gameState.round} · {gameState.roundOutcome}
+      <StealthViewport
+        data-testid="blackbox-report-screen"
+        className="flex flex-col items-center justify-between text-center"
+      >
+        <div
+          onPointerDown={(e) => e.preventDefault()}
+          className="flex w-full flex-1 flex-col items-center justify-center px-8"
+        >
+          <p className="pointer-events-none font-mono text-[11px] uppercase tracking-[0.26em] text-[#2A2F3A]">
+            ROUND {gameState.round} COMPLETE
           </p>
-          <h1 className="mt-4 font-mono text-xl font-bold uppercase tracking-[0.2em] text-zinc-100">
-            ROUND COMPLETE — EYES ON TV
-          </h1>
-          <p className="mt-4 font-mono text-xs text-zinc-500">
-            Waiting for Host to reset to lobby.
+          <p className="pointer-events-none mt-4 font-mono text-sm uppercase tracking-[0.24em] text-[#4A5264]">
+            EYES UP — DEBATE IN PROGRESS
           </p>
         </div>
-      </main>
+
+        <HoldToPeekRole
+          variant="strip"
+          privateRole={privateRole}
+          confirmed
+        />
+      </StealthViewport>
     );
   }
 
-  // --- LOBBY TAP TEST PAD (Phase 2) ---
+  if (gameState && gameState.phase !== "LOBBY") {
+    return (
+      <StealthViewport
+        onPointerDown={(e) => e.preventDefault()}
+        className="flex flex-col items-center justify-center px-8 text-center"
+      >
+        <p className="pointer-events-none font-mono text-xs uppercase tracking-[0.24em] text-[#4A5264]">
+          EYES UP — STAND BY
+        </p>
+      </StealthViewport>
+    );
+  }
+
+  // --- LOBBY STEALTH TAP PAD ---
   return (
-    <div
+    <StealthViewport
       role="button"
       tabIndex={0}
       aria-label="Lobby Signal Tap Test Pad"
+      data-testid="lobby-stealth-pad"
       onPointerDown={handlePadPointerDown}
-      onContextMenu={(e) => e.preventDefault()}
-      style={{
-        touchAction: "none",
-        userSelect: "none",
-        WebkitUserSelect: "none",
-        WebkitTouchCallout: "none",
-      }}
-      className="relative flex h-[100dvh] w-screen cursor-pointer flex-col items-center justify-between overflow-hidden bg-[#0A0B0E] px-6 py-8 text-center select-none"
+      className="flex cursor-pointer flex-col items-center justify-between px-6 py-8 text-center"
     >
       {/* Muted Tap Ripples */}
       {ripples.map((ripple) => (
@@ -742,12 +549,12 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
       ))}
 
       {/* Top Status Strip */}
-      <header className="pointer-events-none z-10 flex w-full max-w-md items-center justify-between border-b border-[#2A2F3A]/70 pb-4 font-mono text-xs uppercase tracking-[0.2em] text-zinc-500">
+      <header className="pointer-events-none z-10 flex w-full max-w-md items-center justify-between border-b border-[#2A2F3A]/70 pb-4 font-mono text-xs uppercase tracking-[0.2em] text-[#4A5264]">
         <span>ROOM {roomCode}</span>
         <span className="inline-flex items-center gap-2">
           <span
             className={`h-2 w-2 rounded-full ${
-              socketConnected ? "bg-zinc-400" : "bg-zinc-700"
+              socketConnected ? "bg-[#4A5264]" : "bg-[#2A2F3A]"
             }`}
           />
           {socketConnected ? "ONLINE" : "RECONNECTING"}
@@ -756,25 +563,25 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
 
       {/* Center Stealth Tap Surface */}
       <div className="pointer-events-none z-10 flex flex-col items-center justify-center px-4">
-        <div className="mb-6 flex h-36 w-36 items-center justify-center rounded-full border border-[#2A2F3A] bg-[#0F1117]">
-          <span className="font-mono text-xs uppercase tracking-[0.28em] text-[#6B7280]">
+        <div className="mb-6 flex h-36 w-36 items-center justify-center rounded-full border border-[#2A2F3A] bg-[#0D0F14]">
+          <span className="font-mono text-xs uppercase tracking-[0.28em] text-[#4A5264]">
             TAP PAD
           </span>
         </div>
 
-        <h1 className="max-w-xs truncate font-mono text-base font-semibold uppercase tracking-[0.2em] text-zinc-400">
-          CONNECTED AS <span className="text-zinc-200">{playerName}</span>
+        <h1 className="max-w-xs truncate font-mono text-sm font-semibold uppercase tracking-[0.2em] text-[#4A5264]">
+          CONNECTED AS <span className="text-zinc-400">{playerName}</span>
         </h1>
-        <p className="mt-4 max-w-xs font-mono text-xs leading-relaxed text-zinc-600">
-          TAP ANYWHERE ON THIS PAD TO SEND A TEST SIGNAL TO THE HOST TV
+        <p className="mt-4 max-w-xs font-mono text-[11px] uppercase leading-relaxed tracking-[0.18em] text-[#3A4150]">
+          TAP TO TEST HAPTICS &amp; TV LINK
         </p>
       </div>
 
       {/* Bottom Subtle Telemetry Counter */}
-      <footer className="pointer-events-none z-10 flex w-full max-w-md items-center justify-between border-t border-[#2A2F3A]/70 pt-4 font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-600">
+      <footer className="pointer-events-none z-10 flex w-full max-w-md items-center justify-between border-t border-[#2A2F3A]/70 pt-4 font-mono text-[11px] uppercase tracking-[0.2em] text-[#3A4150]">
         <span>YOUR TAPS: {localTapCount}</span>
         <span>ROOM SIGNALS: {roomTapCount ?? 0}</span>
       </footer>
-    </div>
+    </StealthViewport>
   );
 }
