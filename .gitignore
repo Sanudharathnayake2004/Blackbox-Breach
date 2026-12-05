@@ -5,3 +5,6 @@ dist
 .env
 *.tsbuildinfo
 .DS_Store
+GEMINI.md
+.agents/
+docs/ROADMAP.md
