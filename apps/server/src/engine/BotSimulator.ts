@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import {
+  LOCKOUT_VOTE_PER_PLAYER_MS,
   MAX_PLAYERS,
   type GamePhase,
   type RoomErrorPayload,
@@ -31,7 +32,13 @@ interface BotBrain {
   lastSeenSurgeId: number | null;
   plannedSurgeTapAt: number | null;
   nextRogueTapCheckAt: number;
+  plannedRelayTapAt: number | null;
+  nextRelayCheckAt: number;
 }
+
+type BotVotePlan =
+  | { action: "VOTE"; targetPlayerId: string; submitted: boolean }
+  | { action: "SKIP"; submitted: boolean };
 
 export type SpawnBotsResult =
   | { ok: true; addedCount: number; totalPlayers: number }
@@ -54,6 +61,9 @@ export class BotSimulator {
     string,
     ReturnType<typeof setTimeout>
   >();
+  private readonly voteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly votePlans = new Map<string, BotVotePlan>();
+  private lastVoteSpotlightIndex = -1;
   private readonly brains = new Map<string, BotBrain>();
   private lastPhase: GamePhase["phase"] = "LOBBY";
   private destroyed = false;
@@ -141,13 +151,22 @@ export class BotSimulator {
         return;
       }
 
-      // Leaving active phases (LOBBY, CRISIS_COUNTDOWN, BLACKBOX_REPORT, etc.)
+      if (state.phase === "LOCKOUT_VOTE") {
+        this.clearTimersAndBrains();
+        this.initLockoutVote(state);
+        this.stepVoteSpotlight(state);
+        return;
+      }
+
+      // Leaving active phases (LOBBY, CRISIS_COUNTDOWN, BLACKBOX_REPORT, EJECTION_RESULT, GAME_OVER)
       this.clearTimersAndBrains();
       return;
     }
 
     if (state.phase === "CRISIS_ACTIVE") {
       this.stepCrisis(state);
+    } else if (state.phase === "LOCKOUT_VOTE") {
+      this.stepVoteSpotlight(state);
     }
   }
 
@@ -185,6 +204,8 @@ export class BotSimulator {
         lastSeenSurgeId: null,
         plannedSurgeTapAt: null,
         nextRogueTapCheckAt: now + randomInt(4000, 9000),
+        plannedRelayTapAt: null,
+        nextRelayCheckAt: now + randomInt(4000, 9500),
       });
     }
   }
@@ -205,7 +226,7 @@ export class BotSimulator {
 
       const personal = this.engine.getPersonalState(botId, now);
       const roleInfo = this.engine.getPrivateRole(botId);
-      if (!personal || !personal.isAlive || !roleInfo) {
+      if (!personal || !roleInfo) {
         continue;
       }
 
@@ -221,8 +242,42 @@ export class BotSimulator {
           lastSeenSurgeId: null,
           plannedSurgeTapAt: null,
           nextRogueTapCheckAt: now + randomInt(4000, 9000),
+          plannedRelayTapAt: null,
+          nextRelayCheckAt: now + randomInt(4000, 9500),
         };
         this.brains.set(botId, brain);
+      }
+
+      // Ejected bot Backup Relay behavior (1 tap per Crisis round)
+      if (!personal.isAlive) {
+        if (!personal.relayChargeAvailable) {
+          brain.plannedRelayTapAt = null;
+          continue;
+        }
+
+        if (state.activeSurge !== null) {
+          if (brain.lastSeenSurgeId !== state.activeSurge.id) {
+            brain.lastSeenSurgeId = state.activeSurge.id;
+            if (randomInt(0, 100) < 45) {
+              brain.plannedRelayTapAt = now + randomInt(600, 2300);
+            }
+          }
+        } else if (
+          brain.plannedRelayTapAt === null &&
+          state.activeChannelCount >= 2 &&
+          now >= brain.nextRelayCheckAt
+        ) {
+          brain.nextRelayCheckAt = now + randomInt(3500, 7000);
+          if (randomInt(0, 100) < 30) {
+            brain.plannedRelayTapAt = now + randomInt(200, 900);
+          }
+        }
+
+        if (brain.plannedRelayTapAt !== null && now >= brain.plannedRelayTapAt) {
+          brain.plannedRelayTapAt = null;
+          this.engine.handlePlayerTap(botId);
+        }
+        continue;
       }
 
       // Locked out after overheat -> wait until lockout clears
@@ -344,11 +399,123 @@ export class BotSimulator {
     return `Bot_${idx}`;
   }
 
+  private initLockoutVote(
+    state: Extract<GamePhase, { phase: "LOCKOUT_VOTE" }>
+  ): void {
+    const alivePlayers = state.players.filter((p) => p.isAlive);
+    const sweepDurationMs = Math.max(
+      LOCKOUT_VOTE_PER_PLAYER_MS,
+      state.spotlightOrder.length * LOCKOUT_VOTE_PER_PLAYER_MS
+    );
+
+    for (const botId of this.engine.getBotPlayerIds()) {
+      const personal = this.engine.getPersonalState(botId);
+      const roleInfo = this.engine.getPrivateRole(botId);
+      if (!personal || !personal.isAlive || !roleInfo) {
+        continue;
+      }
+
+      const otherAlive = alivePlayers.filter((p) => p.id !== botId);
+      if (otherAlive.length === 0 || randomInt(0, 100) < 25) {
+        this.votePlans.set(botId, { action: "SKIP", submitted: false });
+        const maxSkipDelay = Math.max(1600, Math.min(6000, sweepDurationMs - 400));
+        const skipDelayMs = randomInt(1500, maxSkipDelay + 1);
+        const timer = setTimeout(() => {
+          this.voteTimers.delete(botId);
+          const plan = this.votePlans.get(botId);
+          if (
+            this.destroyed ||
+            !plan ||
+            plan.submitted ||
+            this.engine.getPhaseName() !== "LOCKOUT_VOTE"
+          ) {
+            return;
+          }
+          plan.submitted = true;
+          this.engine.handleSkipVote(botId);
+        }, skipDelayMs);
+        this.voteTimers.set(botId, timer);
+        continue;
+      }
+
+      // Saboteurs prefer voting Operators (avoiding fellow Saboteurs listed in allyNames)
+      let candidates = otherAlive;
+      if (roleInfo.role === "SABOTEUR" && roleInfo.allyNames.length > 0) {
+        const allySet = new Set(roleInfo.allyNames);
+        const operators = otherAlive.filter((p) => !allySet.has(p.name));
+        if (operators.length > 0) {
+          candidates = operators;
+        }
+      }
+
+      const chosen = candidates[randomInt(0, candidates.length)]!;
+      this.votePlans.set(botId, {
+        action: "VOTE",
+        targetPlayerId: chosen.id,
+        submitted: false,
+      });
+    }
+  }
+
+  private stepVoteSpotlight(
+    state: Extract<GamePhase, { phase: "LOCKOUT_VOTE" }>
+  ): void {
+    if (state.isTallying) {
+      this.clearVoteTimers();
+      return;
+    }
+
+    if (state.currentIndex === this.lastVoteSpotlightIndex) {
+      return;
+    }
+    this.lastVoteSpotlightIndex = state.currentIndex;
+
+    const currentSpotlightId = state.spotlightOrder[state.currentIndex];
+    if (!currentSpotlightId) {
+      return;
+    }
+
+    for (const [botId, plan] of this.votePlans.entries()) {
+      if (
+        plan.action !== "VOTE" ||
+        plan.submitted ||
+        plan.targetPlayerId !== currentSpotlightId
+      ) {
+        continue;
+      }
+
+      const delayMs = randomInt(350, 1450);
+      const timer = setTimeout(() => {
+        this.voteTimers.delete(botId);
+        if (
+          this.destroyed ||
+          plan.submitted ||
+          this.engine.getPhaseName() !== "LOCKOUT_VOTE"
+        ) {
+          return;
+        }
+        plan.submitted = true;
+        this.engine.handleCastVote(botId, currentSpotlightId);
+      }, delayMs);
+      this.voteTimers.set(botId, timer);
+    }
+  }
+
+  private clearVoteTimers(): void {
+    for (const timer of this.voteTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.voteTimers.clear();
+  }
+
   private clearTimersAndBrains(): void {
     for (const timer of this.briefingTimers.values()) {
       clearTimeout(timer);
     }
     this.briefingTimers.clear();
+    this.clearVoteTimers();
+    this.votePlans.clear();
+    this.lastVoteSpotlightIndex = -1;
     this.brains.clear();
   }
 }

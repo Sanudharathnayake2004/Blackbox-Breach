@@ -40,10 +40,30 @@ export type PublicStatePayload = HasForbiddenKey<GamePhase> extends false
   ? GamePhase
   : never;
 
+type HiddenRolePhases = Exclude<
+  GamePhase,
+  { phase: "EJECTION_RESULT" } | { phase: "GAME_OVER" }
+>;
+
+type ForbiddenHiddenPhaseKeys = ForbiddenPublicKeys | "roles" | "ejectedRole";
+
+type HasForbiddenHiddenPhaseKey<T> = T extends readonly (infer U)[]
+  ? HasForbiddenHiddenPhaseKey<U>
+  : T extends object
+    ? Extract<keyof T, ForbiddenHiddenPhaseKeys> extends never
+      ? true extends { [K in keyof T]: HasForbiddenHiddenPhaseKey<T[K]> }[keyof T]
+        ? true
+        : false
+      : true
+    : false;
+
 // Compile-time invariants: if forbidden keys are ever added anywhere inside
 // GamePhase, LobbyPlayer, or PublicPlayer, TypeScript compilation will fail immediately.
 type _GamePhaseHasNoForbiddenKeys = AssertTrue<
   AssertEqual<HasForbiddenKey<GamePhase>, false>
+>;
+type _HiddenRolePhasesLeakNoRoles = AssertTrue<
+  AssertEqual<HasForbiddenHiddenPhaseKey<HiddenRolePhases>, false>
 >;
 type _LobbyPlayerHasNoForbiddenKeys = AssertTrue<
   AssertEqual<HasForbiddenKey<LobbyPlayer>, false>
@@ -116,17 +136,17 @@ export interface ClientToServerEvents {
   CLEAR_DEV_BOTS: (payload?: HostRoomActionPayload) => void;
   RESET_TO_LOBBY: (payload?: HostRoomActionPayload) => void;
 
-  // Future Host controls (Phase 5+)
-  HOST_SKIP_TO_VOTE: (payload: { roomCode: string }) => void;
-  HOST_PLAY_AGAIN: (payload: { roomCode: string }) => void;
+  // Phase 5 Host controls
+  START_VOTE_EARLY: (payload: { roomCode: string }) => void;
+  PLAY_AGAIN: (payload: { roomCode: string }) => void;
 
   // Player game intents (Phase 3+)
   ROLE_PEEK_CONFIRMED: () => void;
   PLAYER_TAP: () => void;
   HOLD_START: () => void;
   HOLD_END: () => void;
-  CAST_VOTE: (payload: { targetPlayerId: string }) => void;
-  SKIP_VOTE: () => void;
+  CAST_VOTE: (payload: { roomCode: string; targetPlayerId: string }) => void;
+  SKIP_VOTE: (payload: { roomCode: string }) => void;
 
   // Connectivity verification event
   PING_TEST: (payload: PingTestPayload) => void;

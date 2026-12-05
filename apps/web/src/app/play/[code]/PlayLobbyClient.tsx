@@ -10,6 +10,8 @@ import {
   useState,
 } from "react";
 import {
+  EJECTION_RESULT_DURATION_MS,
+  EJECTION_SUSPENSE_MS,
   MAX_PLAYER_NAME_LENGTH,
   MIN_PLAYER_NAME_LENGTH,
   type GamePhase,
@@ -22,6 +24,7 @@ import {
 import { CrisisController } from "@/components/controller/CrisisController";
 import { HoldToPeekRole } from "@/components/controller/HoldToPeekRole";
 import { StealthViewport } from "@/components/controller/StealthViewport";
+import { VoteController } from "@/components/controller/VoteController";
 import { useHaptics } from "@/hooks/useHaptics";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { getSocket } from "@/lib/socket";
@@ -329,6 +332,17 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
     getSocket().emit("HOLD_END");
   }, []);
 
+  const handleCastVote = useCallback(
+    (targetPlayerId: string) => {
+      getSocket().emit("CAST_VOTE", { roomCode, targetPlayerId });
+    },
+    [roomCode]
+  );
+
+  const handleSkipVote = useCallback(() => {
+    getSocket().emit("SKIP_VOTE", { roomCode });
+  }, [roomCode]);
+
   if (viewState === "CHECKING") {
     return (
       <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#0A0B0E] px-6 text-center text-zinc-200">
@@ -511,6 +525,135 @@ export function PlayLobbyClient({ roomCode }: PlayLobbyClientProps) {
           privateRole={privateRole}
           confirmed
         />
+      </StealthViewport>
+    );
+  }
+
+  if (gameState?.phase === "LOCKOUT_VOTE") {
+    const selfPlayer = gameState.players.find((p) => p.id === playerId);
+    const isAlive = personalState?.isAlive ?? selfPlayer?.isAlive ?? true;
+
+    return (
+      <VoteController
+        roomCode={roomCode}
+        playerId={playerId}
+        isAlive={isAlive}
+        socketConnected={socketConnected}
+        state={gameState}
+        onCastVote={handleCastVote}
+        onSkipVote={handleSkipVote}
+      />
+    );
+  }
+
+  if (gameState?.phase === "EJECTION_RESULT") {
+    const remainingMs = Math.max(0, gameState.endsAt - nowMs);
+    const inSuspense =
+      remainingMs > EJECTION_RESULT_DURATION_MS - EJECTION_SUSPENSE_MS;
+    const wasEjected =
+      playerId.length > 0 && gameState.ejectedPlayerId === playerId;
+
+    return (
+      <StealthViewport
+        data-testid="ejection-result-screen"
+        onPointerDown={(e) => e.preventDefault()}
+        className="flex flex-col items-center justify-center px-8 text-center"
+      >
+        <div className="pointer-events-none w-full max-w-sm rounded-2xl border border-[#2A2F3A] bg-[#0D0F14] px-6 py-10">
+          <p className="font-mono text-[11px] uppercase tracking-[0.26em] text-[#3A4150]">
+            LOCKOUT VERDICT · ROUND {gameState.round}
+          </p>
+          <p
+            data-testid="ejection-status-text"
+            className="mt-5 font-mono text-sm font-semibold uppercase leading-relaxed tracking-[0.2em] text-[#6B7280]"
+          >
+            {inSuspense
+              ? "PROCESSING LOCKOUT..."
+              : wasEjected
+                ? "YOU WERE LOCKED OUT — BACKUP RELAY ACTIVE NEXT ROUND"
+                : "PREPARING NEXT SHIFT..."}
+          </p>
+        </div>
+      </StealthViewport>
+    );
+  }
+
+  if (gameState?.phase === "GAME_OVER") {
+    const myRole =
+      (playerId ? gameState.roles[playerId] : undefined) ??
+      privateRole?.role ??
+      "OPERATOR";
+    const myStats = (playerId ? gameState.playerStats[playerId] : undefined) ?? {
+      totalHoldSec: 0,
+      surgeTaps: 0,
+      overheats: 0,
+    };
+    const winningFactionLabel =
+      gameState.winner === "OPERATORS" ? "OPERATORS WIN" : "SABOTEURS WIN";
+
+    return (
+      <StealthViewport
+        data-testid="game-over-screen"
+        onPointerDown={(e) => e.preventDefault()}
+        className="flex flex-col items-center justify-center px-6 text-center"
+      >
+        <div className="pointer-events-none w-full max-w-sm rounded-2xl border border-[#2A2F3A] bg-[#0D0F14] p-7">
+          <p className="font-mono text-[11px] uppercase tracking-[0.26em] text-[#3A4150]">
+            MATCH COMPLETE · {roomCode}
+          </p>
+          <h1
+            data-testid="mobile-game-over-winner"
+            className="mt-3 font-mono text-xl font-bold uppercase tracking-[0.2em] text-[#6B7280]"
+          >
+            {winningFactionLabel}
+          </h1>
+
+          <div className="mt-6 rounded-xl border border-[#1E232D] bg-[#0A0B0E] px-4 py-3.5">
+            <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-[#3A4150]">
+              YOUR ROLE
+            </p>
+            <p
+              data-testid="mobile-game-over-role"
+              className="mt-1 font-mono text-base font-bold uppercase tracking-[0.24em] text-[#6B7280]"
+            >
+              {myRole}
+            </p>
+          </div>
+
+          <div
+            data-testid="mobile-game-over-stats"
+            className="mt-4 grid grid-cols-3 gap-2.5"
+          >
+            <div className="rounded-xl border border-[#1E232D] bg-[#0A0B0E] px-2 py-3">
+              <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-[#3A4150]">
+                HOLD TIME
+              </p>
+              <p className="mt-1 font-mono text-sm font-bold tabular-nums text-[#6B7280]">
+                {myStats.totalHoldSec.toFixed(1)}s
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#1E232D] bg-[#0A0B0E] px-2 py-3">
+              <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-[#3A4150]">
+                SURGE TAPS
+              </p>
+              <p className="mt-1 font-mono text-sm font-bold tabular-nums text-[#6B7280]">
+                {myStats.surgeTaps}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#1E232D] bg-[#0A0B0E] px-2 py-3">
+              <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-[#3A4150]">
+                OVERHEATS
+              </p>
+              <p className="mt-1 font-mono text-sm font-bold tabular-nums text-[#6B7280]">
+                {myStats.overheats}
+              </p>
+            </div>
+          </div>
+
+          <p className="mt-6 font-mono text-[10px] uppercase tracking-[0.22em] text-[#3A4150]">
+            WAITING FOR HOST TO START NEXT MATCH
+          </p>
+        </div>
       </StealthViewport>
     );
   }

@@ -526,7 +526,41 @@ io.on("connection", (socket) => {
     console.log(`[room:${lookup.roomCode}] reset to LOBBY`);
   });
 
-  // --- Phase 3 Player Intents ---
+  // --- Phase 5 Host Controls ---
+
+  socket.on("START_VOTE_EARLY", (payload) => {
+    const lookup = getHostRoomForSocket(socket.id, payload?.roomCode);
+    if ("error" in lookup) {
+      socket.emit("ROOM_ERROR", lookup.error);
+      return;
+    }
+
+    const result = lookup.room.engine.startVoteEarly();
+    if (!result.ok) {
+      socket.emit("ROOM_ERROR", result.error);
+      return;
+    }
+
+    console.log(`[room:${lookup.roomCode}] host advanced from BLACKBOX_REPORT`);
+  });
+
+  socket.on("PLAY_AGAIN", (payload) => {
+    const lookup = getHostRoomForSocket(socket.id, payload?.roomCode);
+    if ("error" in lookup) {
+      socket.emit("ROOM_ERROR", lookup.error);
+      return;
+    }
+
+    const result = lookup.room.engine.playAgain();
+    if (!result.ok) {
+      socket.emit("ROOM_ERROR", result.error);
+      return;
+    }
+
+    console.log(`[room:${lookup.roomCode}] play again -> LOBBY`);
+  });
+
+  // --- Phase 3 & Phase 5 Player Intents ---
 
   socket.on("ROLE_PEEK_CONFIRMED", () => {
     const playerSession = getPlayerSessionForSocket(socket.id);
@@ -550,6 +584,34 @@ io.on("connection", (socket) => {
     const playerSession = getPlayerSessionForSocket(socket.id);
     if (!playerSession) return;
     playerSession.room.engine.handlePlayerTap(playerSession.playerId);
+  });
+
+  socket.on("CAST_VOTE", (payload) => {
+    const playerSession = getPlayerSessionForSocket(socket.id);
+    if (!playerSession) return;
+    if (
+      payload?.roomCode &&
+      normalizeRoomCode(payload.roomCode) !== playerSession.room.engine.roomCode
+    ) {
+      return;
+    }
+    if (!payload?.targetPlayerId) return;
+    playerSession.room.engine.handleCastVote(
+      playerSession.playerId,
+      payload.targetPlayerId
+    );
+  });
+
+  socket.on("SKIP_VOTE", (payload) => {
+    const playerSession = getPlayerSessionForSocket(socket.id);
+    if (!playerSession) return;
+    if (
+      payload?.roomCode &&
+      normalizeRoomCode(payload.roomCode) !== playerSession.room.engine.roomCode
+    ) {
+      return;
+    }
+    playerSession.room.engine.handleSkipVote(playerSession.playerId);
   });
 
   socket.on("disconnect", (reason) => {

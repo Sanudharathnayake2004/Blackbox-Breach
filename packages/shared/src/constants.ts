@@ -35,6 +35,7 @@ export const CRISIS_DURATION_MS = 45_000;
 export const BLACKBOX_REPORT_DURATION_MS = 60_000;
 export const LOCKOUT_VOTE_PER_PLAYER_MS = 2_000;
 export const LOCKOUT_VOTE_TALLY_PAUSE_MS = 3_000;
+export const VOTE_GRACE_WINDOW_MS = 300;
 export const SKIP_VOTE_HOLD_MS = 1_500;
 export const EJECTION_RESULT_DURATION_MS = 8_000;
 export const EJECTION_SUSPENSE_MS = 3_000;
@@ -102,3 +103,19 @@ export const ROGUE_TAP_HEAT_SPIKE = 25;            // +25% heat to all active ho
 // --- Eliminated Players (Backup Relays) ---
 export const BACKUP_RELAY_CHARGES_PER_ROUND = 1;
 export const BACKUP_RELAY_HEAT_COOL = -20;         // -20% heat to all active players
+
+// --- Blackbox Telemetry Pipeline ---
+export const TELEMETRY_MAX_TICK_SAMPLES = 450;
+export const TELEMETRY_ANOMALY_MIN_WINDOW_SEC = 2.0;
+export const TELEMETRY_ANOMALY_MIN_HOLDERS = 2;
+export const TELEMETRY_SIGNAL_LOSS_EFFICIENCY_THRESHOLD = 80;
+export const TELEMETRY_THERMAL_CLUSTER_SPAN_SEC = 2.0;
+export const TELEMETRY_THERMAL_CLUSTER_MIN_COUNT = 2;
+export const TELEMETRY_GHOST_MIN_ROUND_SEC = 20;
+export const TELEMETRY_GHOST_HOLD_THRESHOLD_SEC = 3.0;
+export const TELEMETRY_CLEAN_PEAK_MIN_HOLDERS = 4;
+export const TELEMETRY_SHORT_ROUND_THRESHOLD_SEC = 20;
+export const TELEMETRY_CLUE_COUNT_SHORT = 3;
+export const TELEMETRY_CLUE_COUNT_STANDARD = 4;
+export const TELEMETRY_MAX_TIER1_CLUES = 2;
+export const TELEMETRY_CLUE_SPACING_SEC = 6.0;

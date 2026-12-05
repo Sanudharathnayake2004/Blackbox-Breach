@@ -43,6 +43,12 @@ export interface MatchAward {
   stat: string;
 }
 
+export interface PlayerEndSummary {
+  totalHoldSec: number;
+  surgeTaps: number;
+  overheats: number;
+}
+
 /**
  * Public game state discriminated union broadcast to Host TV and all clients.
  * Exact contract from .agents/rules/ui-stealth.md.
@@ -85,24 +91,33 @@ export type GamePhase =
     }
   | {
       phase: "LOCKOUT_VOTE";
+      round: number;
       spotlightOrder: string[];
       currentIndex: number;
       votesLockedCount: number;
       totalEligibleVoters: number;
+      isTallying: boolean;
       endsAt: number;
+      scores: MatchScores;
+      players: PublicPlayer[];
     }
   | {
       phase: "EJECTION_RESULT";
+      round: number;
       ejectedPlayerId: string | null;
       ejectedRole: PlayerRole | null;
       scores: MatchScores;
       endsAt: number;
+      players: PublicPlayer[];
     }
   | {
       phase: "GAME_OVER";
       winner: WinnerFaction;
       roles: Record<string, PlayerRole>;
       awards: MatchAward[];
+      scores: MatchScores;
+      players: PublicPlayer[];
+      playerStats: Record<string, PlayerEndSummary>;
     };
 
 /**

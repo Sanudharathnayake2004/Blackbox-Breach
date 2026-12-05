@@ -8,15 +8,20 @@ import {
   MAX_PLAYERS,
   MIN_PLAYERS,
   SURGE_WINDOW_MS,
-  TARGET_ROUND_WINS,
   TWO_SABOTEURS_MIN_PLAYERS,
   type GamePhase,
   type LobbyPlayer,
-  type MatchScores,
   type PublicPlayer,
   type RoomErrorPayload,
   type TapTestCountPayload,
 } from "@blackbox/shared";
+import {
+  BlackboxReportView,
+  EjectionResultView,
+  GameOverView,
+  LockoutVoteView,
+  ScorePips,
+} from "@/components/host/HostMatchViews";
 import { getSocket, resolveSocketUrl } from "@/lib/socket";
 import { useWakeLock } from "@/hooks/useWakeLock";
 
@@ -37,49 +42,6 @@ function formatTimerClock(remainingMs: number): string {
   const mins = Math.floor(clampedSec / 60);
   const secs = clampedSec % 60;
   return `${mins}:${String(secs).padStart(2, "0")}`;
-}
-
-function formatSecondsFixed(sec: number): string {
-  const whole = Math.max(0, Math.round(sec));
-  return `0:${String(whole).padStart(2, "0")}`;
-}
-
-function ScorePips({ scores }: { scores: MatchScores }) {
-  return (
-    <div className="flex items-center gap-4 font-mono text-xs uppercase tracking-[0.2em]">
-      <div className="flex items-center gap-2">
-        <span className="text-emerald-300">OPS</span>
-        <div className="flex gap-1.5">
-          {Array.from({ length: TARGET_ROUND_WINS }, (_, idx) => (
-            <span
-              key={`op-${idx}`}
-              className={`h-3 w-3 rounded-full border ${
-                idx < scores.operators
-                  ? "border-emerald-300 bg-emerald-400"
-                  : "border-[#2A2F3A] bg-[#0A0B0E]"
-              }`}
-            />
-          ))}
-        </div>
-      </div>
-      <span className="text-zinc-600">|</span>
-      <div className="flex items-center gap-2">
-        <span className="text-red-300">SAB</span>
-        <div className="flex gap-1.5">
-          {Array.from({ length: TARGET_ROUND_WINS }, (_, idx) => (
-            <span
-              key={`sab-${idx}`}
-              className={`h-3 w-3 rounded-full border ${
-                idx < scores.saboteurs
-                  ? "border-red-300 bg-red-500"
-                  : "border-[#2A2F3A] bg-[#0A0B0E]"
-              }`}
-            />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 export function HostLobbyClient({ roomCode }: HostLobbyClientProps) {
@@ -269,6 +231,16 @@ export function HostLobbyClient({ roomCode }: HostLobbyClientProps) {
   const handleResetToLobby = () => {
     setActionError(null);
     getSocket().emit("RESET_TO_LOBBY", { roomCode });
+  };
+
+  const handleStartVoteEarly = () => {
+    setActionError(null);
+    getSocket().emit("START_VOTE_EARLY", { roomCode });
+  };
+
+  const handlePlayAgain = () => {
+    setActionError(null);
+    getSocket().emit("PLAY_AGAIN", { roomCode });
   };
 
   const lobbyPlayers: LobbyPlayer[] =
@@ -595,7 +567,7 @@ export function HostLobbyClient({ roomCode }: HostLobbyClientProps) {
         {/* Bottom Alive vs. Locked-Out Strip (ZERO live per-player hold indicators) */}
         <section className="mx-auto w-full max-w-7xl">
           <p className="mb-3 font-mono text-xs uppercase tracking-[0.28em] text-zinc-500">
-            OPERATIVE STATUS STRIP (THERMAL LOCKOUTS ONLY)
+            OPERATIVE STATUS STRIP (ALIVE · LOCKED-OUT BACKUP RELAY)
           </p>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             {gameState.players.map((player: PublicPlayer) => {
@@ -610,20 +582,24 @@ export function HostLobbyClient({ roomCode }: HostLobbyClientProps) {
                   key={player.id}
                   className={`rounded-xl border px-4 py-3 transition ${
                     !player.isAlive
-                      ? "border-zinc-800 bg-[#0D0E12] opacity-50"
+                      ? "border-cyan-900/50 bg-[#0C0E14] opacity-65"
                       : isLockedOut
                         ? "border-red-500/60 bg-red-950/40"
                         : "border-[#2A2F3A] bg-[#111319]"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="truncate font-semibold text-zinc-100">
+                    <p
+                      className={`truncate font-semibold ${
+                        !player.isAlive ? "text-zinc-400" : "text-zinc-100"
+                      }`}
+                    >
                       {player.name}
                     </p>
                     <span
                       className={`h-2.5 w-2.5 shrink-0 rounded-full ${
                         !player.isAlive
-                          ? "bg-zinc-700"
+                          ? "bg-cyan-500/60"
                           : isLockedOut
                             ? "bg-red-500"
                             : player.connected
@@ -635,14 +611,14 @@ export function HostLobbyClient({ roomCode }: HostLobbyClientProps) {
                   <p
                     className={`mt-1 font-mono text-[11px] uppercase tracking-[0.18em] ${
                       !player.isAlive
-                        ? "text-zinc-600"
+                        ? "text-cyan-400/70"
                         : isLockedOut
                           ? "font-bold text-red-300"
                           : "text-zinc-400"
                     }`}
                   >
                     {!player.isAlive
-                      ? "EJECTED"
+                      ? "BACKUP RELAY"
                       : isLockedOut
                         ? `OVERHEATED · ${(lockRemainingMs / 1000).toFixed(1)}s`
                         : player.connected
@@ -658,72 +634,50 @@ export function HostLobbyClient({ roomCode }: HostLobbyClientProps) {
     );
   }
 
-  // --- BLACKBOX_REPORT PLACEHOLDER VIEW (Phase 3) ---
+  // --- BLACKBOX_REPORT VIEW ---
   if (gameState?.phase === "BLACKBOX_REPORT") {
-    const isStabilized = gameState.roundOutcome === "STABILIZED";
-
     return (
-      <main className="flex min-h-screen flex-col bg-[#0A0B0E] px-8 py-8 text-zinc-100">
-        <header className="mx-auto flex w-full max-w-5xl items-center justify-between border-b border-[#2A2F3A] pb-4">
-          <div className="flex items-center gap-4">
-            <span className="font-mono text-sm font-semibold uppercase tracking-[0.3em] text-zinc-400">
-              BLACKBOX REPORT · ROUND {gameState.round}
-            </span>
-          </div>
-          <ScorePips scores={gameState.scores} />
-        </header>
+      <BlackboxReportView
+        roomCode={roomCode}
+        state={gameState}
+        nowMs={nowMs}
+        onStartVoteEarly={handleStartVoteEarly}
+        onResetToLobby={handleResetToLobby}
+      />
+    );
+  }
 
-        <section className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center py-10">
-          <div
-            className={`rounded-2xl border p-8 text-center ${
-              isStabilized
-                ? "border-emerald-400/50 bg-emerald-950/30"
-                : "border-red-500/50 bg-red-950/30"
-            }`}
-          >
-            <p className="font-mono text-xs uppercase tracking-[0.35em] text-zinc-300">
-              CRISIS ROUND {gameState.round} CONCLUDED AT{" "}
-              {formatSecondsFixed(gameState.endedAtSec)}
-            </p>
-            <h1
-              className={`mt-3 font-mono text-5xl font-black tracking-[0.12em] sm:text-7xl ${
-                isStabilized ? "text-emerald-300" : "text-red-400"
-              }`}
-            >
-              {isStabilized
-                ? "CORE STABILIZED"
-                : `MELTDOWN AT ${formatSecondsFixed(gameState.endedAtSec)}`}
-            </h1>
-          </div>
+  // --- LOCKOUT_VOTE VIEW ---
+  if (gameState?.phase === "LOCKOUT_VOTE") {
+    return (
+      <LockoutVoteView
+        roomCode={roomCode}
+        state={gameState}
+        nowMs={nowMs}
+        onResetToLobby={handleResetToLobby}
+      />
+    );
+  }
 
-          {/* Placeholder Blackbox Log Terminal */}
-          <div className="mt-8 rounded-2xl border border-[#2A2F3A] bg-[#111319] p-6">
-            <p className="mb-4 font-mono text-xs uppercase tracking-[0.28em] text-cyan-300">
-              BLACKBOX TELEMETRY LOG (PHASE 3 PLACEHOLDER)
-            </p>
-            <ul className="space-y-3 font-mono text-base text-zinc-200">
-              {gameState.clues.map((clue, index) => (
-                <li
-                  key={index}
-                  className="rounded-xl border border-[#2A2F3A] bg-[#0A0B0E] px-4 py-3"
-                >
-                  {clue}
-                </li>
-              ))}
-            </ul>
-          </div>
+  // --- EJECTION_RESULT VIEW ---
+  if (gameState?.phase === "EJECTION_RESULT") {
+    return (
+      <EjectionResultView
+        roomCode={roomCode}
+        state={gameState}
+        nowMs={nowMs}
+      />
+    );
+  }
 
-          <div className="mt-8 flex justify-center">
-            <button
-              type="button"
-              onClick={handleResetToLobby}
-              className="cursor-pointer rounded-xl border border-cyan-400/60 bg-cyan-500/15 px-10 py-4 font-mono text-lg font-bold uppercase tracking-[0.22em] text-cyan-100 transition hover:bg-cyan-500/25"
-            >
-              RESET TO LOBBY
-            </button>
-          </div>
-        </section>
-      </main>
+  // --- GAME_OVER VIEW ---
+  if (gameState?.phase === "GAME_OVER") {
+    return (
+      <GameOverView
+        roomCode={roomCode}
+        state={gameState}
+        onPlayAgain={handlePlayAgain}
+      />
     );
   }
 
