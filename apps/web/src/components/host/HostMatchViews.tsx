@@ -1,15 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CLUE_REVEAL_INTERVAL_MS,
   EJECTION_RESULT_DURATION_MS,
   EJECTION_SUSPENSE_MS,
   TARGET_ROUND_WINS,
   type GamePhase,
-  type MatchScores,
   type PublicPlayer,
 } from "@blackbox/shared";
+import {
+  HostHeader,
+  ScorePips,
+  type HostAudioControlProps,
+} from "@/components/host/HostHeader";
+
+export { ScorePips };
 
 function formatTimerClock(remainingMs: number): string {
   const clampedSec = Math.max(0, Math.ceil(remainingMs / 1000));
@@ -23,44 +29,6 @@ function formatSecondsFixed(sec: number): string {
   return `0:${String(whole).padStart(2, "0")}`;
 }
 
-export function ScorePips({ scores }: { scores: MatchScores }) {
-  return (
-    <div className="flex items-center gap-4 font-mono text-xs uppercase tracking-[0.2em]">
-      <div className="flex items-center gap-2">
-        <span className="text-emerald-300">OPS {scores.operators}</span>
-        <div className="flex gap-1.5">
-          {Array.from({ length: TARGET_ROUND_WINS }, (_, idx) => (
-            <span
-              key={`op-${idx}`}
-              className={`h-3 w-3 rounded-full border ${
-                idx < scores.operators
-                  ? "border-emerald-300 bg-emerald-400"
-                  : "border-[#2A2F3A] bg-[#0A0B0E]"
-              }`}
-            />
-          ))}
-        </div>
-      </div>
-      <span className="text-zinc-600">—</span>
-      <div className="flex items-center gap-2">
-        <span className="text-red-300">SAB {scores.saboteurs}</span>
-        <div className="flex gap-1.5">
-          {Array.from({ length: TARGET_ROUND_WINS }, (_, idx) => (
-            <span
-              key={`sab-${idx}`}
-              className={`h-3 w-3 rounded-full border ${
-                idx < scores.saboteurs
-                  ? "border-red-300 bg-red-500"
-                  : "border-[#2A2F3A] bg-[#0A0B0E]"
-              }`}
-            />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ============================================================================
 // BLACKBOX_REPORT VIEW
 // ============================================================================
@@ -69,6 +37,8 @@ interface BlackboxReportViewProps {
   roomCode: string;
   state: Extract<GamePhase, { phase: "BLACKBOX_REPORT" }>;
   nowMs: number;
+  audio: HostAudioControlProps;
+  onClueRevealed: () => void;
   onStartVoteEarly: () => void;
   onResetToLobby: () => void;
 }
@@ -77,10 +47,15 @@ export function BlackboxReportView({
   roomCode,
   state,
   nowMs,
+  audio,
+  onClueRevealed,
   onStartVoteEarly,
   onResetToLobby,
 }: BlackboxReportViewProps) {
   const [revealedCount, setRevealedCount] = useState(0);
+  const onClueRevealedRef = useRef(onClueRevealed);
+  onClueRevealedRef.current = onClueRevealed;
+
   const cluesKey = `${state.round}:${state.clues.join("\n")}`;
 
   useEffect(() => {
@@ -93,6 +68,7 @@ export function BlackboxReportView({
     for (let idx = 0; idx < state.clues.length; idx += 1) {
       const timer = setTimeout(() => {
         setRevealedCount((prev) => Math.max(prev, idx + 1));
+        onClueRevealedRef.current();
       }, (idx + 1) * CLUE_REVEAL_INTERVAL_MS);
       timers.push(timer);
     }
@@ -111,75 +87,70 @@ export function BlackboxReportView({
     state.scores.saboteurs >= TARGET_ROUND_WINS;
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#0A0B0E] px-6 py-6 text-zinc-100 lg:px-10 lg:py-8">
-      <header className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-4 border-b border-[#2A2F3A] pb-4">
-        <div className="flex items-center gap-4">
-          <span className="font-mono text-sm font-semibold uppercase tracking-[0.3em] text-zinc-400">
-            BLACKBOX REPORT · ROUND {state.round} · {roomCode}
-          </span>
-          <ScorePips scores={state.scores} />
-        </div>
-        <div className="flex items-center gap-4">
-          <div className="rounded-xl border border-[#2A2F3A] bg-[#111319] px-4 py-1.5 text-center">
-            <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-zinc-500">
+    <main className="flex h-screen w-screen flex-col overflow-hidden bg-[#0A0B0E] text-zinc-100 select-none">
+      <HostHeader
+        roomCode={roomCode}
+        phase="BLACKBOX_REPORT"
+        round={state.round}
+        scores={state.scores}
+        audio={audio}
+        onResetToLobby={onResetToLobby}
+      />
+
+      <section className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col justify-between gap-3.5 px-6 py-3.5 2xl:gap-6 2xl:px-10 2xl:py-6">
+        {/* Outcome Banner + 60s Debate Timer */}
+        <div className="grid shrink-0 grid-cols-12 gap-4 2xl:gap-6">
+          <div
+            className={`col-span-9 flex flex-col justify-center rounded-2xl border-2 px-6 py-3.5 2xl:px-8 2xl:py-6 ${
+              isStabilized
+                ? "border-emerald-400/60 bg-emerald-950/35 shadow-[0_0_40px_rgba(52,211,153,0.12)]"
+                : "border-red-500/65 bg-red-950/35 shadow-[0_0_40px_rgba(239,68,68,0.16)]"
+            }`}
+          >
+            <p className="font-mono text-xs font-bold uppercase tracking-[0.34em] text-zinc-300 2xl:text-sm">
+              ROUND {state.round} TELEMETRY SNAPSHOT · ENDED AT{" "}
+              {formatSecondsFixed(state.endedAtSec)}
+            </p>
+            <h1
+              data-testid="round-outcome-banner"
+              className={`mt-1 font-mono text-4xl font-black tracking-[0.1em] 2xl:text-7xl ${
+                isStabilized ? "text-emerald-300" : "text-red-400"
+              }`}
+            >
+              {isStabilized
+                ? "STABILIZED"
+                : `MELTDOWN AT ${formatSecondsFixed(state.endedAtSec)}`}
+            </h1>
+          </div>
+
+          <div className="col-span-3 flex flex-col items-center justify-center rounded-2xl border border-[#2A2F3A] bg-[#11141C] px-4 py-2.5 text-center 2xl:py-4">
+            <p className="font-mono text-xs font-bold uppercase tracking-[0.28em] text-zinc-400">
               DEBATE TIMER
             </p>
             <p
               data-testid="blackbox-debate-timer"
-              className="font-mono text-2xl font-black tabular-nums text-amber-300"
+              className="mt-1 font-mono text-4xl font-black tabular-nums text-amber-300 2xl:text-6xl"
             >
               {formatTimerClock(remainingMs)}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onResetToLobby}
-            className="cursor-pointer rounded-lg border border-[#2A2F3A] bg-[#111319] px-3 py-2 font-mono text-xs uppercase tracking-[0.18em] text-zinc-400 transition hover:border-zinc-500 hover:text-zinc-200"
-          >
-            ABORT
-          </button>
-        </div>
-      </header>
-
-      <section className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center py-8">
-        {/* Outcome Banner */}
-        <div
-          className={`rounded-2xl border p-7 text-center ${
-            isStabilized
-              ? "border-emerald-400/50 bg-emerald-950/30"
-              : "border-red-500/50 bg-red-950/30"
-          }`}
-        >
-          <p className="font-mono text-xs uppercase tracking-[0.35em] text-zinc-300">
-            ROUND {state.round} TELEMETRY SNAPSHOT · ENDED AT{" "}
-            {formatSecondsFixed(state.endedAtSec)}
-          </p>
-          <h1
-            data-testid="round-outcome-banner"
-            className={`mt-2 font-mono text-5xl font-black tracking-[0.12em] sm:text-7xl ${
-              isStabilized ? "text-emerald-300" : "text-red-400"
-            }`}
-          >
-            {isStabilized
-              ? "STABILIZED"
-              : `MELTDOWN AT ${formatSecondsFixed(state.endedAtSec)}`}
-          </h1>
         </div>
 
         {/* Staggered 800ms Blackbox Terminal Feed */}
-        <div className="mt-7 rounded-2xl border border-[#2A2F3A] bg-[#111319] p-6 lg:p-8">
-          <div className="mb-5 flex items-center justify-between border-b border-[#2A2F3A] pb-3 font-mono text-xs uppercase tracking-[0.28em]">
-            <span className="text-cyan-300">
+        <div className="tv-terminal-scanlines relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-cyan-500/30 bg-[#0D1017] p-4 shadow-[inset_0_0_50px_rgba(0,0,0,0.65)] 2xl:p-8">
+          <div className="mb-3 flex shrink-0 items-center justify-between border-b border-[#242B38] pb-2.5 font-mono text-xs font-bold uppercase tracking-[0.28em] 2xl:mb-5 2xl:pb-3 2xl:text-sm">
+            <span className="flex items-center gap-2.5 text-cyan-300">
+              <span className="h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.85)]" />
               BLACKBOX FLIGHT RECORDER // ANONYMOUS TELEMETRY
             </span>
-            <span className="text-zinc-500">
+            <span className="text-zinc-400">
               {revealedCount} / {state.clues.length} LOGGED
             </span>
           </div>
 
           <ul
             data-testid="blackbox-clue-list"
-            className="min-h-[220px] space-y-3.5 font-mono text-lg text-zinc-100 sm:text-xl"
+            className="flex min-h-0 flex-1 flex-col justify-start gap-2 overflow-hidden font-mono text-base text-zinc-100 2xl:justify-center 2xl:gap-4 2xl:text-2xl"
           >
             {state.clues.slice(0, revealedCount).map((clue, index) => {
               const isSummary = clue.startsWith("[SUMMARY]");
@@ -187,21 +158,21 @@ export function BlackboxReportView({
                 <li
                   key={`${state.round}-${index}`}
                   data-testid="blackbox-clue-line"
-                  className={`rounded-xl border px-5 py-4 transition-all ${
+                  className={`animate-tv-clue-enter rounded-xl border px-4 py-2.5 leading-snug 2xl:px-6 2xl:py-4 ${
                     isSummary
-                      ? "border-cyan-500/35 bg-cyan-950/20 text-cyan-100"
-                      : "border-[#2A2F3A] bg-[#0A0B0E] text-zinc-100"
+                      ? "border-cyan-400/45 bg-cyan-950/30 text-cyan-100"
+                      : "border-[#283040] bg-[#0A0C12]/90 text-zinc-50"
                   }`}
                 >
-                  <span className="mr-3 text-cyan-400">&gt;</span>
+                  <span className="mr-3 font-black text-cyan-400">&gt;</span>
                   {clue}
                 </li>
               );
             })}
 
             {revealedCount < state.clues.length && (
-              <li className="flex items-center gap-3 px-5 py-3 text-sm uppercase tracking-[0.25em] text-zinc-500">
-                <span className="inline-block h-3 w-2 animate-pulse bg-cyan-400" />
+              <li className="flex items-center gap-3 px-4 py-1.5 font-mono text-xs uppercase tracking-[0.26em] text-cyan-400/80 2xl:px-5 2xl:py-2 2xl:text-base">
+                <span className="inline-block h-3.5 w-2 animate-pulse bg-cyan-400 2xl:h-4 2xl:w-2.5" />
                 DECRYPTING TELEMETRY STREAM...
               </li>
             )}
@@ -209,24 +180,24 @@ export function BlackboxReportView({
         </div>
 
         {/* Host Action CTA */}
-        <div className="mt-8 flex flex-col items-center gap-3">
+        <div className="flex shrink-0 items-center justify-between gap-6">
+          <p className="font-mono text-xs uppercase tracking-[0.22em] text-zinc-400 2xl:text-sm">
+            {matchPointReached
+              ? "MATCH POINT REACHED — PROCEED TO FINAL DEBRIEF"
+              : "DISCUSS TELEMETRY · AUTO-ADVANCES TO LOCKOUT VOTE WHEN TIMER EXPIRES"}
+          </p>
           <button
             type="button"
             data-testid="start-vote-early-btn"
             onClick={onStartVoteEarly}
-            className={`cursor-pointer rounded-2xl border-2 px-12 py-5 font-mono text-xl font-black uppercase tracking-[0.22em] transition ${
+            className={`shrink-0 cursor-pointer rounded-2xl border-2 px-10 py-3 font-mono text-lg font-black uppercase tracking-[0.22em] transition 2xl:px-14 2xl:py-5 2xl:text-2xl ${
               matchPointReached
-                ? "border-amber-300 bg-amber-500/20 text-amber-100 shadow-[0_0_28px_rgba(251,191,36,0.25)] hover:bg-amber-500/30"
-                : "border-cyan-400 bg-cyan-500/15 text-cyan-100 shadow-[0_0_24px_rgba(34,211,238,0.2)] hover:bg-cyan-500/25"
+                ? "border-amber-300 bg-amber-500/20 text-amber-100 shadow-[0_0_32px_rgba(251,191,36,0.28)] hover:bg-amber-500/30"
+                : "border-cyan-400 bg-cyan-500/15 text-cyan-100 shadow-[0_0_28px_rgba(34,211,238,0.24)] hover:bg-cyan-500/25"
             }`}
           >
             {matchPointReached ? "VIEW FINAL RESULTS" : "START VOTE NOW"}
           </button>
-          <p className="font-mono text-xs uppercase tracking-[0.24em] text-zinc-500">
-            {matchPointReached
-              ? "MATCH POINT REACHED — PROCEED TO FINAL DEBRIEF"
-              : "AUTO-ADVANCES TO LOCKOUT VOTE WHEN DEBATE TIMER EXPIRES"}
-          </p>
         </div>
       </section>
     </main>
@@ -241,6 +212,7 @@ interface LockoutVoteViewProps {
   roomCode: string;
   state: Extract<GamePhase, { phase: "LOCKOUT_VOTE" }>;
   nowMs: number;
+  audio: HostAudioControlProps;
   onResetToLobby: () => void;
 }
 
@@ -248,6 +220,7 @@ export function LockoutVoteView({
   roomCode,
   state,
   nowMs,
+  audio,
   onResetToLobby,
 }: LockoutVoteViewProps) {
   const playerMap = useMemo(() => {
@@ -275,85 +248,92 @@ export function LockoutVoteView({
   const remainingMs = Math.max(0, state.endsAt - nowMs);
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#0A0B0E] px-6 py-6 text-zinc-100 lg:px-10 lg:py-8">
-      <header className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-4 border-b border-[#2A2F3A] pb-4">
-        <div className="flex items-center gap-4">
-          <span className="rounded-md border border-white/40 bg-white/10 px-3 py-1 font-mono text-xs font-bold uppercase tracking-[0.24em] text-white">
-            LOCKOUT VOTE · ROUND {state.round} · {roomCode}
-          </span>
-          <ScorePips scores={state.scores} />
-        </div>
+    <main className="flex h-screen w-screen flex-col overflow-hidden bg-[#0A0B0E] text-zinc-100 select-none">
+      <HostHeader
+        roomCode={roomCode}
+        phase="LOCKOUT_VOTE"
+        round={state.round}
+        scores={state.scores}
+        audio={audio}
+        onResetToLobby={onResetToLobby}
+      />
 
-        <div className="flex items-center gap-4">
-          <div
-            data-testid="votes-locked-badge"
-            className="rounded-xl border border-cyan-400/50 bg-cyan-950/30 px-5 py-2 font-mono text-sm font-black uppercase tracking-[0.2em] text-cyan-200"
-          >
-            VOTES LOCKED: {state.votesLockedCount} / {state.totalEligibleVoters}
+      <section className="mx-auto flex min-h-0 w-full max-w-[1680px] flex-1 flex-col gap-5 px-6 py-5 xl:gap-7 xl:px-10 xl:py-7">
+        {/* Top Instruction + Oversized Votes Locked Badge */}
+        <div className="flex shrink-0 items-center justify-between gap-6">
+          <div>
+            <p className="font-mono text-xs font-bold uppercase tracking-[0.34em] text-zinc-400 xl:text-sm">
+              {state.isTallying
+                ? "SPOTLIGHT SWEEP COMPLETE"
+                : "EYES ON TV · SPOTLIGHT ADVANCES EVERY 2.0 SECONDS"}
+            </p>
+            <h1 className="mt-1.5 text-3xl font-black tracking-tight text-white lg:text-4xl xl:text-5xl">
+              {state.isTallying
+                ? "TALLYING LOCKOUT VOTES..."
+                : "TAP TO LOCK OUT · HOLD 1.5s TO SKIP"}
+            </h1>
           </div>
-          <span className="font-mono text-2xl font-black tabular-nums text-zinc-300">
-            {formatTimerClock(remainingMs)}
-          </span>
-          <button
-            type="button"
-            onClick={onResetToLobby}
-            className="cursor-pointer rounded-lg border border-[#2A2F3A] bg-[#111319] px-3 py-2 font-mono text-xs uppercase tracking-[0.18em] text-zinc-400 transition hover:border-zinc-500 hover:text-zinc-200"
-          >
-            ABORT
-          </button>
-        </div>
-      </header>
 
-      <section className="mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center py-8">
-        <div className="mb-8 text-center">
-          <p className="font-mono text-xs uppercase tracking-[0.35em] text-zinc-400">
-            {state.isTallying
-              ? "SWEEP COMPLETE"
-              : "EYES ON TV · SPOTLIGHT SWEEPING EVERY 2 SECONDS"}
-          </p>
-          <h1 className="mt-3 text-4xl font-black tracking-tight text-white sm:text-5xl">
-            {state.isTallying
-              ? "TALLYING LOCKOUT VOTES..."
-              : "TAP PHONE TO LOCK OUT · HOLD 1.5s TO SKIP"}
-          </h1>
+          <div className="flex shrink-0 items-center gap-4">
+            <div
+              data-testid="votes-locked-badge"
+              className="rounded-2xl border-2 border-cyan-400/70 bg-cyan-950/40 px-6 py-3 font-mono text-xl font-black uppercase tracking-[0.18em] text-cyan-100 shadow-[0_0_28px_rgba(34,211,238,0.2)] xl:px-8 xl:py-4 xl:text-3xl"
+            >
+              VOTES LOCKED: {state.votesLockedCount} /{" "}
+              {state.totalEligibleVoters}
+            </div>
+            <div className="rounded-2xl border border-[#2A2F3A] bg-[#11141C] px-5 py-3 text-center xl:px-6 xl:py-4">
+              <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-zinc-500">
+                TIMER
+              </p>
+              <p className="font-mono text-2xl font-black tabular-nums text-zinc-100 xl:text-3xl">
+                {formatTimerClock(remainingMs)}
+              </p>
+            </div>
+          </div>
         </div>
 
-        {/* 2x5 Grid of Alive Players with High-Contrast White Spotlight */}
+        {/* Bold 2x5 Grid of Alive Operative Cards with Blazing White Spotlight */}
         <div
           data-testid="vote-spotlight-grid"
-          className="grid grid-cols-2 gap-4 sm:grid-cols-5"
+          className="grid min-h-0 flex-1 grid-cols-5 grid-rows-2 gap-4 xl:gap-6"
         >
           {orderedAlivePlayers.map((player, index) => {
             const isSpotlighted = activeSpotlightId === player.id;
-            const hasPassed =
-              state.isTallying || index < state.currentIndex;
+            const hasPassed = state.isTallying || index < state.currentIndex;
 
             return (
               <div
                 key={player.id}
                 data-testid="vote-player-card"
                 data-spotlight={isSpotlighted ? "true" : "false"}
-                className={`flex min-h-[156px] flex-col justify-between rounded-2xl p-5 transition-all duration-150 ${
+                className={`relative flex flex-col justify-between overflow-hidden rounded-2xl p-5 transition-transform duration-150 will-change-transform xl:p-6 ${
                   isSpotlighted
-                    ? "scale-[1.03] border-4 border-white bg-zinc-100/15 shadow-[0_0_40px_rgba(255,255,255,0.45)]"
+                    ? "z-10 scale-[1.04] border-4 border-white bg-white/15 shadow-[0_0_48px_rgba(255,255,255,0.5)]"
                     : hasPassed
-                      ? "border border-[#1E232D] bg-[#0E1016] opacity-55"
-                      : "border border-[#2A2F3A] bg-[#111319]"
+                      ? "border border-[#1E232D] bg-[#0D1016] opacity-45"
+                      : "border border-[#2A303E] bg-[#12151E]"
                 }`}
               >
-                <div className="flex items-center justify-between font-mono text-xs uppercase tracking-[0.22em]">
-                  <span className={isSpotlighted ? "font-bold text-white" : "text-zinc-500"}>
+                <div className="flex items-center justify-between font-mono text-xs uppercase tracking-[0.22em] xl:text-sm">
+                  <span
+                    className={
+                      isSpotlighted
+                        ? "font-black text-white"
+                        : "text-zinc-500"
+                    }
+                  >
                     #{String(index + 1).padStart(2, "0")}
                   </span>
                   {isSpotlighted && (
-                    <span className="rounded bg-white px-2 py-0.5 text-[10px] font-black text-black">
+                    <span className="rounded-md bg-white px-2.5 py-0.5 text-[11px] font-black tracking-[0.2em] text-black xl:text-xs">
                       SPOTLIGHT
                     </span>
                   )}
                 </div>
 
                 <p
-                  className={`truncate text-2xl font-black tracking-tight ${
+                  className={`truncate text-2xl font-black tracking-tight lg:text-3xl xl:text-4xl ${
                     isSpotlighted ? "text-white" : "text-zinc-200"
                   }`}
                 >
@@ -361,16 +341,26 @@ export function LockoutVoteView({
                 </p>
 
                 <p
-                  className={`font-mono text-[11px] uppercase tracking-[0.2em] ${
-                    isSpotlighted ? "text-zinc-200" : "text-zinc-600"
+                  className={`font-mono text-xs font-bold uppercase tracking-[0.2em] xl:text-sm ${
+                    isSpotlighted ? "text-white" : "text-zinc-600"
                   }`}
                 >
                   {isSpotlighted
-                    ? "TAP NOW TO VOTE"
+                    ? "TAP PHONE NOW"
                     : hasPassed
                       ? "PASSED"
                       : "STANDBY"}
                 </p>
+
+                {/* Smooth 2-second GPU countdown bar along bottom of active spotlight card */}
+                {isSpotlighted && (
+                  <div className="absolute right-0 bottom-0 left-0 h-2 bg-white/25">
+                    <div
+                      key={`${state.round}-${state.currentIndex}`}
+                      className="animate-tv-spotlight-bar h-full w-full bg-white"
+                    />
+                  </div>
+                )}
               </div>
             );
           })}
@@ -388,12 +378,14 @@ interface EjectionResultViewProps {
   roomCode: string;
   state: Extract<GamePhase, { phase: "EJECTION_RESULT" }>;
   nowMs: number;
+  audio: HostAudioControlProps;
 }
 
 export function EjectionResultView({
   roomCode,
   state,
   nowMs,
+  audio,
 }: EjectionResultViewProps) {
   const remainingMs = Math.max(0, state.endsAt - nowMs);
   const inSuspense =
@@ -408,49 +400,55 @@ export function EjectionResultView({
   );
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#0A0B0E] px-6 py-6 text-zinc-100 lg:px-10 lg:py-8">
-      <header className="mx-auto flex w-full max-w-6xl items-center justify-between border-b border-[#2A2F3A] pb-4">
-        <span className="font-mono text-sm font-semibold uppercase tracking-[0.3em] text-zinc-400">
-          LOCKOUT VERDICT · ROUND {state.round} · {roomCode}
-        </span>
-        <ScorePips scores={state.scores} />
-      </header>
+    <main className="flex h-screen w-screen flex-col overflow-hidden bg-[#0A0B0E] text-zinc-100 select-none">
+      <HostHeader
+        roomCode={roomCode}
+        phase="EJECTION_RESULT"
+        round={state.round}
+        scores={state.scores}
+        audio={audio}
+      />
 
-      <section className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center py-10 text-center">
+      <section className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col items-center justify-center gap-6 px-6 py-6 text-center xl:gap-10">
         {inSuspense ? (
           <div
             data-testid="ejection-suspense"
-            className="w-full rounded-3xl border border-[#2A2F3A] bg-[#111319] px-8 py-20"
+            className="w-full rounded-3xl border-2 border-amber-400/40 bg-[#11141C] px-10 py-16 shadow-[0_0_60px_rgba(251,191,36,0.08)] xl:py-24"
           >
-            <p className="font-mono text-sm uppercase tracking-[0.4em] text-amber-400">
-              VERIFYING CONSENSUS
+            <p className="font-mono text-sm font-bold uppercase tracking-[0.42em] text-amber-400 xl:text-base">
+              VERIFYING CONSENSUS · LOCKOUT PROTOCOL
             </p>
-            <h1 className="mt-5 animate-pulse font-mono text-5xl font-black tracking-[0.15em] text-zinc-100 sm:text-6xl">
+            <h1 className="mt-5 animate-pulse font-mono text-5xl font-black tracking-[0.14em] text-white xl:text-7xl">
               PROCESSING LOCKOUT...
             </h1>
+
+            {/* Animated GPU Scan Bar */}
+            <div className="mx-auto mt-10 h-3 w-full max-w-2xl overflow-hidden rounded-full border border-amber-400/30 bg-[#0A0B0E]">
+              <div className="animate-tv-scan-sweep h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-amber-400 to-transparent" />
+            </div>
           </div>
         ) : ejectedPlayer && state.ejectedRole ? (
           <div
             data-testid="ejection-revealed"
-            className={`w-full rounded-3xl border-2 px-8 py-16 ${
+            className={`animate-tv-reveal-pop w-full rounded-3xl border-2 px-10 py-12 xl:py-16 ${
               state.ejectedRole === "SABOTEUR"
-                ? "border-red-500/70 bg-red-950/30"
-                : "border-emerald-400/60 bg-emerald-950/25"
+                ? "border-red-500/80 bg-red-950/35 shadow-[0_0_70px_rgba(239,68,68,0.22)]"
+                : "border-emerald-400/70 bg-emerald-950/25 shadow-[0_0_70px_rgba(52,211,153,0.16)]"
             }`}
           >
-            <p className="font-mono text-sm uppercase tracking-[0.35em] text-zinc-300">
+            <p className="font-mono text-sm font-bold uppercase tracking-[0.38em] text-zinc-300 xl:text-base">
               OPERATIVE LOCKED OUT OF MAIN GRID
             </p>
-            <h1 className="mt-4 text-6xl font-black tracking-tight text-white sm:text-7xl">
+            <h1 className="mt-4 text-6xl font-black tracking-tight text-white lg:text-7xl xl:text-8xl">
               {ejectedPlayer.name}
             </h1>
-            <div className="mt-6 inline-flex items-center gap-3 rounded-xl border border-white/20 bg-black/40 px-8 py-4">
-              <span className="font-mono text-sm uppercase tracking-[0.25em] text-zinc-400">
+            <div className="mt-7 inline-flex items-center gap-4 rounded-2xl border border-white/25 bg-black/50 px-9 py-4 xl:px-12 xl:py-5">
+              <span className="font-mono text-sm font-bold uppercase tracking-[0.26em] text-zinc-400 xl:text-base">
                 CONFIRMED ROLE:
               </span>
               <span
                 data-testid="ejected-role-label"
-                className={`font-mono text-3xl font-black tracking-[0.18em] ${
+                className={`font-mono text-3xl font-black tracking-[0.2em] xl:text-5xl ${
                   state.ejectedRole === "SABOTEUR"
                     ? "text-red-400"
                     : "text-emerald-300"
@@ -459,29 +457,32 @@ export function EjectionResultView({
                 {state.ejectedRole}
               </span>
             </div>
-            <p className="mt-8 font-mono text-xs uppercase tracking-[0.28em] text-zinc-400">
+            <p className="mt-7 font-mono text-xs font-semibold uppercase tracking-[0.28em] text-zinc-300 xl:text-sm">
               REASSIGNED TO BACKUP RELAY · 1 CHARGE PER FUTURE CRISIS ROUND
             </p>
           </div>
         ) : (
           <div
             data-testid="ejection-no-consensus"
-            className="w-full rounded-3xl border border-[#2A2F3A] bg-[#111319] px-8 py-20"
+            className="animate-tv-reveal-pop w-full rounded-3xl border-2 border-[#323A4A] bg-[#11141C] px-10 py-16 xl:py-20"
           >
-            <p className="font-mono text-sm uppercase tracking-[0.35em] text-zinc-400">
-              VOTE RESULT
+            <p className="font-mono text-sm font-bold uppercase tracking-[0.38em] text-zinc-400 xl:text-base">
+              LOCKOUT VERDICT
             </p>
-            <h1 className="mt-4 font-mono text-4xl font-black tracking-[0.12em] text-zinc-100 sm:text-6xl">
-              NO CONSENSUS — NO ONE LOCKED OUT
+            <h1 className="mt-4 font-mono text-4xl font-black tracking-[0.1em] text-white lg:text-5xl xl:text-7xl">
+              NO CONSENSUS
             </h1>
-            <p className="mt-6 font-mono text-xs uppercase tracking-[0.26em] text-zinc-500">
+            <p className="mt-4 font-mono text-lg font-bold uppercase tracking-[0.24em] text-zinc-300 xl:text-2xl">
+              NO ONE LOCKED OUT
+            </p>
+            <p className="mt-6 font-mono text-xs uppercase tracking-[0.28em] text-zinc-500 xl:text-sm">
               ALL ACTIVE OPERATIVES REMAIN ON THE MAIN GRID
             </p>
           </div>
         )}
 
-        <div className="mt-10 rounded-2xl border border-[#2A2F3A] bg-[#111319] px-8 py-4">
-          <ScorePips scores={state.scores} />
+        <div className="rounded-2xl border border-[#2A2F3A] bg-[#11141C] px-9 py-4 xl:px-12 xl:py-5">
+          <ScorePips scores={state.scores} size="lg" />
         </div>
       </section>
     </main>
@@ -495,12 +496,25 @@ export function EjectionResultView({
 interface GameOverViewProps {
   roomCode: string;
   state: Extract<GamePhase, { phase: "GAME_OVER" }>;
+  audio: HostAudioControlProps;
   onPlayAgain: () => void;
 }
+
+const AWARD_ACCENTS: ReadonlyArray<{ card: string; title: string }> = [
+  { card: "border-cyan-400/50 bg-cyan-950/20", title: "text-cyan-300" },
+  { card: "border-amber-400/50 bg-amber-950/20", title: "text-amber-300" },
+  { card: "border-purple-400/50 bg-purple-950/20", title: "text-purple-300" },
+];
+
+const DEFAULT_AWARD_ACCENT = {
+  card: "border-cyan-400/50 bg-cyan-950/20",
+  title: "text-cyan-300",
+};
 
 export function GameOverView({
   roomCode,
   state,
+  audio,
   onPlayAgain,
 }: GameOverViewProps) {
   const operatorsWon = state.winner === "OPERATORS";
@@ -515,76 +529,79 @@ export function GameOverView({
   }, [state.players, state.roles]);
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#0A0B0E] px-6 py-6 text-zinc-100 lg:px-10 lg:py-8">
-      <header className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-4 border-b border-[#2A2F3A] pb-4">
-        <span className="font-mono text-sm font-semibold uppercase tracking-[0.3em] text-zinc-400">
-          MATCH DEBRIEF · {roomCode}
-        </span>
-        <ScorePips scores={state.scores} />
-      </header>
+    <main className="flex h-screen w-screen flex-col overflow-hidden bg-[#0A0B0E] text-zinc-100 select-none">
+      <HostHeader
+        roomCode={roomCode}
+        phase="GAME_OVER"
+        scores={state.scores}
+        audio={audio}
+      />
 
-      <section className="mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center gap-8 py-8">
+      <section className="mx-auto flex min-h-0 w-full max-w-[1680px] flex-1 flex-col justify-between gap-3 px-6 py-3.5 2xl:gap-6 2xl:px-10 2xl:py-6">
         {/* Winning Faction Banner */}
         <div
           data-testid="game-over-banner"
-          className={`rounded-3xl border-2 px-8 py-10 text-center ${
+          className={`shrink-0 rounded-2xl border-2 px-8 py-3 text-center 2xl:rounded-3xl 2xl:py-7 ${
             operatorsWon
-              ? "border-emerald-400/70 bg-emerald-950/30"
-              : "border-red-500/70 bg-red-950/30"
+              ? "border-emerald-400/75 bg-emerald-950/35 shadow-[0_0_60px_rgba(52,211,153,0.18)]"
+              : "border-red-500/80 bg-red-950/35 shadow-[0_0_60px_rgba(239,68,68,0.22)]"
           }`}
         >
-          <p className="font-mono text-xs uppercase tracking-[0.4em] text-zinc-300">
-            BLACKBOX BREACH CONCLUDED
+          <p className="font-mono text-xs font-bold uppercase tracking-[0.38em] text-zinc-300 2xl:text-sm">
+            BLACKBOX BREACH CONCLUDED · FINAL SCORE OPS {state.scores.operators}{" "}
+            — SAB {state.scores.saboteurs}
           </p>
           <h1
-            className={`mt-3 font-mono text-5xl font-black tracking-[0.14em] sm:text-7xl ${
+            className={`mt-1 font-mono text-4xl font-black tracking-[0.14em] 2xl:mt-1.5 2xl:text-7xl ${
               operatorsWon ? "text-emerald-300" : "text-red-400"
             }`}
           >
             {operatorsWon ? "OPERATORS WIN" : "SABOTEURS WIN"}
           </h1>
-          <p className="mt-3 font-mono text-sm uppercase tracking-[0.26em] text-zinc-300">
-            FINAL SCORE · OPS {state.scores.operators} — SAB{" "}
-            {state.scores.saboteurs}
-          </p>
         </div>
 
         {/* 3 Telemetry Superlative Award Cards */}
-        <div>
-          <p className="mb-3 font-mono text-xs uppercase tracking-[0.28em] text-zinc-500">
+        <div className="shrink-0">
+          <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.3em] text-zinc-400 2xl:mb-2 2xl:text-xs">
             TELEMETRY SUPERLATIVES
           </p>
           <div
             data-testid="match-awards-grid"
-            className="grid grid-cols-1 gap-4 sm:grid-cols-3"
+            className="grid grid-cols-3 gap-3.5 2xl:gap-5"
           >
-            {state.awards.map((award) => (
-              <div
-                key={award.title}
-                className="rounded-2xl border border-[#2A2F3A] bg-[#111319] p-6"
-              >
-                <p className="font-mono text-xs font-bold uppercase tracking-[0.28em] text-amber-300">
-                  {award.title}
-                </p>
-                <p className="mt-2 truncate text-3xl font-black text-white">
-                  {award.playerName}
-                </p>
-                <p className="mt-1 font-mono text-sm uppercase tracking-[0.2em] text-zinc-400">
-                  {award.stat}
-                </p>
-              </div>
-            ))}
+            {state.awards.map((award, idx) => {
+              const accent =
+                AWARD_ACCENTS[idx % AWARD_ACCENTS.length] ?? DEFAULT_AWARD_ACCENT;
+              return (
+                <div
+                  key={award.title}
+                  className={`rounded-2xl border px-4 py-3 2xl:p-6 ${accent.card}`}
+                >
+                  <p
+                    className={`font-mono text-[11px] font-black uppercase tracking-[0.26em] 2xl:text-sm ${accent.title}`}
+                  >
+                    {award.title}
+                  </p>
+                  <p className="mt-1 truncate text-2xl font-black text-white 2xl:mt-1.5 2xl:text-4xl">
+                    {award.playerName}
+                  </p>
+                  <p className="mt-0.5 font-mono text-xs font-semibold uppercase tracking-[0.16em] text-zinc-300 2xl:mt-1 2xl:text-sm">
+                    {award.stat}
+                  </p>
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        {/* Full Role Reveal Roster */}
-        <div>
-          <p className="mb-3 font-mono text-xs uppercase tracking-[0.28em] text-zinc-500">
+        {/* Full Saboteur Reveal Roster (2x5 Grid) */}
+        <div className="flex min-h-0 flex-1 flex-col">
+          <p className="mb-1.5 shrink-0 font-mono text-[11px] font-bold uppercase tracking-[0.3em] text-zinc-400 2xl:mb-2 2xl:text-xs">
             FULL OPERATIVE DOSSIER
           </p>
           <div
             data-testid="game-over-roster"
-            className="grid grid-cols-2 gap-3 sm:grid-cols-5"
+            className="grid min-h-0 flex-1 grid-cols-5 grid-rows-2 gap-2.5 2xl:gap-4"
           >
             {sortedRoster.map((player) => {
               const role = state.roles[player.id] ?? "OPERATOR";
@@ -594,35 +611,37 @@ export function GameOverView({
               return (
                 <div
                   key={player.id}
-                  className={`rounded-xl border p-4 ${
+                  className={`flex min-h-0 flex-col justify-between overflow-hidden rounded-xl border-2 px-3.5 py-2.5 2xl:p-4 ${
                     isSaboteur
-                      ? "border-red-500/70 bg-red-950/30"
-                      : "border-[#2A2F3A] bg-[#111319]"
+                      ? "border-red-500/80 bg-red-950/35 shadow-[0_0_24px_rgba(239,68,68,0.16)]"
+                      : "border-[#2A303E] bg-[#12151E]"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-lg font-bold text-zinc-100">
+                    <p className="truncate text-base font-black leading-tight text-white 2xl:text-2xl">
                       {player.name}
                     </p>
                     {!player.isAlive && (
-                      <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[9px] uppercase text-zinc-400">
+                      <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-zinc-400 2xl:text-[10px]">
                         LOCKED
                       </span>
                     )}
                   </div>
-                  <p
-                    className={`mt-1 font-mono text-xs font-bold uppercase tracking-[0.2em] ${
-                      isSaboteur ? "text-red-400" : "text-emerald-300"
-                    }`}
-                  >
-                    {role}
-                  </p>
-                  {stats && (
-                    <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-zinc-500">
-                      {stats.totalHoldSec.toFixed(1)}s · {stats.surgeTaps}T ·{" "}
-                      {stats.overheats} OH
+                  <div className="min-w-0">
+                    <p
+                      className={`font-mono text-[11px] font-black uppercase tracking-[0.2em] 2xl:text-sm ${
+                        isSaboteur ? "text-red-400" : "text-emerald-300"
+                      }`}
+                    >
+                      {role}
                     </p>
-                  )}
+                    {stats && (
+                      <p className="mt-0.5 truncate font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-400 2xl:mt-1 2xl:text-xs">
+                        {stats.totalHoldSec.toFixed(1)}s · {stats.surgeTaps}T ·{" "}
+                        {stats.overheats} OH
+                      </p>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -630,12 +649,12 @@ export function GameOverView({
         </div>
 
         {/* Play Again CTA */}
-        <div className="flex justify-center pt-2">
+        <div className="flex shrink-0 justify-center">
           <button
             type="button"
             data-testid="play-again-btn"
             onClick={onPlayAgain}
-            className="cursor-pointer rounded-2xl border-2 border-emerald-400 bg-emerald-500/20 px-14 py-5 font-mono text-xl font-black uppercase tracking-[0.24em] text-emerald-100 shadow-[0_0_28px_rgba(52,211,153,0.25)] transition hover:bg-emerald-500/30"
+            className="cursor-pointer rounded-2xl border-2 border-emerald-400 bg-emerald-500/20 px-12 py-3 font-mono text-lg font-black uppercase tracking-[0.24em] text-emerald-100 shadow-[0_0_32px_rgba(52,211,153,0.28)] transition hover:bg-emerald-500/30 2xl:px-20 2xl:py-5 2xl:text-2xl"
           >
             PLAY AGAIN
           </button>

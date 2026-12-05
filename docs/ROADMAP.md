@@ -30,13 +30,13 @@ Rule: Complete one phase per focused chat, pass its verification gate, and `git 
 - **Verify:** Test on a real phone over a local HTTPS tunnel; confirm long-press never selects text/opens menus and interrupted touches never leave holds stuck.
 
 ## Phase 5: Blackbox Report, Spotlight Vote & Full Match Loop
-- [ ] Implement 4-stage `generateBlackboxReport` pipeline and staggered 0.8s TV clue reveal
-- [ ] Build `LOCKOUT_VOTE` (2s sweeping spotlight, Tap = vote, Hold = skip), `EJECTION_RESULT`, Backup Relays (1 tap/round), and `GAME_OVER` + "Play Again" reset
+- [X] Implement 4-stage `generateBlackboxReport` pipeline and staggered 0.8s TV clue reveal
+- [X] Build `LOCKOUT_VOTE` (2s sweeping spotlight, Tap = vote, Hold = skip), `EJECTION_RESULT`, Backup Relays (1 tap/round), and `GAME_OVER` + "Play Again" reset
 - **Verify:** Complete a full Best-of-5 match against bots from `LOBBY` through `GAME_OVER` and verify clean state reset on "Play Again".
 
 ## Phase 6: Host TV Audio, Visuals & Living-Room Playtest
-- [ ] Add Host TV procedural Web Audio synth (stability hum, surge alert, report blips, vote ticks)
-- [ ] Polish 10-foot TV legibility and run a live 4–10 player room playtest to tune constants in `packages/shared`
+- [x] Add Host TV procedural Web Audio synth (stability hum, surge alert, report blips, vote ticks)
+- [x] Polish 10-foot TV legibility and run a live 4–10 player room playtest to tune constants in `packages/shared`
 - **Verify:** Confirm TV readability from 10 feet away and verify phones do not reveal roles via screen glow in a dim room.
 
 ## Phase 7: Production Deployment

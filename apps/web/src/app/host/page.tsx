@@ -10,6 +10,7 @@ import {
   type RoomCreatedPayload,
   type RoomErrorPayload,
 } from "@blackbox/shared";
+import { getHostAudioEngine } from "@/lib/hostAudio";
 import { getSocket } from "@/lib/socket";
 
 export default function HostIndexPage() {
@@ -74,6 +75,8 @@ export default function HostIndexPage() {
   const handleCreateRoom = () => {
     setErrorMessage(null);
     setCreating(true);
+    // Unlock Web Audio API on the Host's first click so /host/[code] starts with live audio
+    void getHostAudioEngine().unlock();
     const socket = getSocket();
     if (!socket.connected) {
       socket.connect();
