@@ -15,7 +15,7 @@ export default function HomePage() {
       </div>
 
       <p className="mb-3 font-mono text-xs uppercase tracking-[0.25em] text-zinc-500">
-        Phase 1 Skeleton · {MIN_PLAYERS}–{MAX_PLAYERS} Players · Best of{" "}
+        {MIN_PLAYERS}–{MAX_PLAYERS} Players · Best of{" "}
         {BEST_OF_ROUNDS} · {TICK_RATE_HZ}Hz Core
       </p>
 
@@ -34,7 +34,6 @@ export default function HomePage() {
           className="flex flex-col items-center justify-center rounded-xl border border-[#2A2F3A] bg-[#111319] px-6 py-5 transition hover:border-zinc-500 hover:bg-[#171A23]"
         >
           <span className="text-base font-medium text-zinc-100">Host TV</span>
-          <span className="mt-1 font-mono text-xs text-zinc-500">/host</span>
         </Link>
 
         <Link
@@ -44,7 +43,6 @@ export default function HomePage() {
           <span className="text-base font-medium text-zinc-100">
             Join on Phone
           </span>
-          <span className="mt-1 font-mono text-xs text-zinc-500">/play</span>
         </Link>
       </div>
     </main>
